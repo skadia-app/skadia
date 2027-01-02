@@ -655,7 +655,7 @@ func (e *ExecutionEnvelope) executeConsumedWrite(ctx context.Context, tx pgx.Tx,
 	var err error
 	done := e.completeWrite(ctx, tx, tool, row, req.Args, nil, caller, source)
 	for attempts, unclear := 1, 0; ctx.Err() == nil; attempts++ {
-		if tool.Workshop && (database.RetryWorkshop(done.execErr) || database.RetryWorkshop(done.err)) {
+		if tool.retryWorkshop(done.execErr, done.err) {
 			if attempts >= database.WorkshopAttempts {
 				done.execErr, done.err = workshopToolError(database.ErrWorkshopBusy), nil
 				break
@@ -700,12 +700,20 @@ type completedWrite struct {
 
 // runWrite lends the transaction to the tool and reserves any follow-up job
 // before either kind of caller saves the outcome.
-func (e *ExecutionEnvelope) runWrite(ctx context.Context, tx pgx.Tx, tool *Tool, row *database.AgentAuditRow, args json.RawMessage, taken []byte) (out completedWrite) {
+func (e *ExecutionEnvelope) runWrite(ctx context.Context, tx pgx.Tx, tool *Tool, row *database.AgentAuditRow, args json.RawMessage, taken []byte, operation *operationCall) (out completedWrite) {
 	deps := &WriteExecutionDeps{Deps: e.Deps, Tx: tx, Taken: taken, AfterCommit: &out.saved.hooks}
 	out.execErr = e.Deps.DB.Accounts.InAgent(ctx, tx, func(call context.Context) error {
 		out.saved.call = call
+		request := database.WithWorkshopRequest(call, fmt.Sprintf("assistant-action:%d", row.ID))
+		execute := func() (any, error) {
+			return tool.ExecuteWrite(request, deps, row.UserID, args)
+		}
 		var runErr error
-		out.result, runErr = tool.ExecuteWrite(database.WithWorkshopRequest(call, fmt.Sprintf("assistant-action:%d", row.ID)), deps, row.UserID, args)
+		if operation != nil && tool.Workshop {
+			out.result, runErr = operation.runWorkshop(call, deps, execute)
+		} else {
+			out.result, runErr = execute()
+		}
 		return runErr
 	})
 	if out.execErr != nil {
@@ -718,7 +726,7 @@ func (e *ExecutionEnvelope) runWrite(ctx context.Context, tx pgx.Tx, tool *Tool,
 // completeWrite runs the write in tx and saves it together with its outcome.
 func (e *ExecutionEnvelope) completeWrite(ctx context.Context, tx pgx.Tx, tool *Tool, row *database.AgentAuditRow, args json.RawMessage, taken []byte, caller CallerContext, source string) (out completedWrite) {
 	defer tx.Rollback(context.WithoutCancel(ctx))
-	out = e.runWrite(ctx, tx, tool, row, args, taken)
+	out = e.runWrite(ctx, tx, tool, row, args, taken, nil)
 	if out.execErr != nil {
 		return out
 	}

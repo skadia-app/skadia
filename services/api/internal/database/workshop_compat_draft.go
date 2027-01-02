@@ -21,6 +21,7 @@ import (
 type workshopDraft struct {
 	s       *workshopSnapshot
 	at      time.Time
+	review  *WorkshopReview
 	changes []WorkshopChange
 	// recorded, if any, runs after the changes were recorded.
 	recorded func(context.Context, pgx.Tx) error
@@ -36,9 +37,16 @@ func (w *WorkshopWriter) draft(ctx context.Context, build func(context.Context, 
 	var d *workshopDraft
 	return w.writeWorkshopChanges(ctx, nil, workshopCommit{
 		derive: func(ctx context.Context, tx pgx.Tx, s *workshopSnapshot) ([]WorkshopChange, error) {
-			d = &workshopDraft{s: s, at: w.instant()}
-			err := build(ctx, tx, d)
-			return d.changes, err
+			d = &workshopDraft{s: s, at: w.instant(), review: w.review}
+			if err := build(ctx, tx, d); err != nil {
+				return nil, err
+			}
+			if w.review != nil {
+				if err := d.followRecordedEdits(); err != nil {
+					return nil, err
+				}
+			}
+			return d.changes, nil
 		},
 		record: func(ctx context.Context, tx pgx.Tx, _ WorkshopPreview, _ string) error {
 			if d.recorded == nil {
@@ -47,6 +55,33 @@ func (w *WorkshopWriter) draft(ctx context.Context, build func(context.Context, 
 			return d.recorded(ctx, tx)
 		},
 	})
+}
+
+// A metadata change is a complete identity. Inserting it before an edit
+// made while approval was pending would immediately undo the approved fields.
+// Follow later edits on the submission day and show that exact time. An
+// edit on another day needs a new request.
+func (d *workshopDraft) followRecordedEdits() error {
+	if len(d.changes) != 1 || d.changes[0].Kind != "edit" {
+		return nil
+	}
+	change := &d.changes[0]
+	target := workshop.Target{Kind: change.Target.Kind, ID: change.Target.ID}
+	loc, err := workshop.LoadZone(d.s.zone)
+	if err != nil {
+		return err
+	}
+	day := d.at.In(loc).Format(time.DateOnly)
+	for _, op := range d.s.projection.Operations {
+		if op.Target != target || op.Kind != "edit" {
+			continue
+		}
+		change.At, err = d.following(change.At, day, op.At)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (d *workshopDraft) add(change WorkshopChange, err error) error {
@@ -131,6 +166,9 @@ func (d *workshopDraft) status(t workshop.Target, state string, at time.Time) er
 	if _, err := d.s.resolve(t.Kind, t.ID); err != nil {
 		return err
 	}
+	if d.review != nil && statusOvertaken(d.s.projection, t, d.review.Submitted) {
+		return workshopConflict(WorkshopConflictHistory)
+	}
 	if t.Kind == workshop.PartTarget {
 		if state != workshop.StatusStored && state != workshop.StatusRetired {
 			return workshopConflict(WorkshopConflictMount)
@@ -152,6 +190,9 @@ func (d *workshopDraft) status(t workshop.Target, state string, at time.Time) er
 func (d *workshopDraft) statedTime(when string) (time.Time, error) {
 	if when == "" {
 		return d.at, nil
+	}
+	if d.review != nil {
+		return workshopInstantBefore(d.s.zone, when, d.review.now)
 	}
 	return workshopInstantIn(d.s.zone, when)
 }

@@ -8,11 +8,23 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
+const workshopApproval = " If the plan changes before saving, the user has to approve the new plan in Skadia."
+const workshopPlacementApproval = " If two parts of the same type have no clear positions, the user has to approve the installation in Skadia."
+
 type workshopExecution func(context.Context, *WriteExecutionDeps, string, json.RawMessage) (any, error)
+
+// A known rollback can be retried from fresh workshop state. An
+// uncertain commit must follow the normal audit recovery path instead.
+func (t *Tool) retryWorkshop(writeErr, commitErr error) bool {
+	return t != nil && t.Workshop && (database.RetryWorkshop(writeErr) || database.RetryWorkshop(commitErr))
+}
 
 // Select the write path before the tool reads ownership or placement.
 func workshopWrite(run workshopExecution) workshopExecution {
 	return func(ctx context.Context, d *WriteExecutionDeps, owner string, args json.RawMessage) (any, error) {
+		if d.externalWorkshop {
+			return run(ctx, d, owner, args)
+		}
 		var err error
 		d.workshop, err = d.DB.WorkshopWriterTx(ctx, d.Tx, owner)
 		if err != nil {
@@ -26,7 +38,11 @@ func workshopWrite(run workshopExecution) workshopExecution {
 // transaction. Only the chat may reach an account awaiting takeover.
 func assistantWrite(ctx context.Context, deps *WriteExecutionDeps, userID string, derived func(*database.WorkshopWriter) error, legacy func() error) error {
 	if deps.workshop != nil {
-		return workshopToolError(derived(deps.workshop))
+		err := derived(deps.workshop)
+		if deps.externalWorkshop {
+			return err
+		}
+		return workshopToolError(err)
 	}
 	if err := database.RequireLegacyWorkshopTx(ctx, deps.Tx, userID); err != nil {
 		return workshopToolError(err)

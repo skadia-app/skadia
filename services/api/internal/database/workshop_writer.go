@@ -10,9 +10,10 @@ import (
 // WorkshopWriter derives journal entries for one account. Older endpoints
 // own their transaction; tools borrow the transaction that owns their audit.
 type WorkshopWriter struct {
-	db    *DB
-	owner string
-	tx    pgx.Tx
+	db     *DB
+	owner  string
+	tx     pgx.Tx
+	review *WorkshopReview
 }
 
 func (db *DB) workshopWriter(owner string) *WorkshopWriter {
@@ -31,17 +32,28 @@ func (db *DB) WorkshopWriterTx(ctx context.Context, tx pgx.Tx, owner string) (*W
 		// The legacy guard rechecks takeover under its shared, nonblocking lock.
 		return nil, RequireLegacyWorkshopTx(ctx, tx, owner)
 	}
-	if err := lockWorkshop(ctx, tx, owner); err != nil {
-		return nil, err
+	return db.workshopWriterTx(ctx, tx, owner, nil)
+}
+
+func (db *DB) workshopWriterTx(ctx context.Context, tx pgx.Tx, owner string, review *WorkshopReview) (*WorkshopWriter, error) {
+	if review == nil || !review.Preflight {
+		if err := lockWorkshop(ctx, tx, owner); err != nil {
+			return nil, err
+		}
 	}
-	active, err = workshopActive(ctx, tx, owner)
+	active, err := workshopActive(ctx, tx, owner)
 	if err != nil || !active {
 		return nil, err
 	}
-	return &WorkshopWriter{db: db, owner: owner, tx: tx}, nil
+	return &WorkshopWriter{db: db, owner: owner, tx: tx, review: review}, nil
 }
 
-func (w *WorkshopWriter) instant() time.Time { return time.Now().UTC() }
+func (w *WorkshopWriter) instant() time.Time {
+	if w.review != nil {
+		return w.review.Submitted.UTC()
+	}
+	return time.Now().UTC()
+}
 
 func (w *WorkshopWriter) reader() Querier {
 	if w.tx != nil {
@@ -55,7 +67,11 @@ func (w *WorkshopWriter) writeWorkshopChanges(ctx context.Context, changes []Wor
 		return w.db.commitWorkshopCompatWith(ctx, w.owner, changes, c)
 	}
 	c.source, c.holdRevision, c.borrowed = WorkshopSourceAssistant, true, true
+	c.review = w.review
 	r := WorkshopRequest{RequestID: workshopRequestID(ctx, w.owner), Changes: changes}
+	if w.review != nil && w.review.Preflight {
+		return applyWorkshopTx(ctx, w.tx, w.owner, r, "", c)
+	}
 	return writeWorkshopTx(ctx, w.tx, w.owner, r, "", c)
 }
 

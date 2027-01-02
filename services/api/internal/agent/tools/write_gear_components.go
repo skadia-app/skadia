@@ -154,7 +154,8 @@ func AddGearComponentTool() *Tool {
 		Description:          "Add a component such as a chain, tire, cassette, brake pad, fork, or shock to an owned gear item after user confirmation. Use create_gear only for the parent gear item.",
 		InputSchema:          addGearComponentInputSchema,
 		Permission:           PermissionWriteSafe,
-		ExternalWrite:        ExternalWritePolicy{Unavailable: "workshop entries commit separately"},
+		ExternalDescription:  "Create a part and attach it at a free position. For prices use record_receipt and for replacements use mount_workshop_parts when available. Otherwise use the workshop in Skadia." + workshopPlacementApproval,
+		ExternalWrite:        ExternalWritePolicy{Mode: ExternalDirect, MayNeedApproval: true},
 		Workshop:             true,
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
@@ -177,7 +178,8 @@ func UpdateGearComponentStatusTool() *Tool {
 		Description:          "Retire, store or reactivate a component such as a chain or tire after user confirmation.",
 		InputSchema:          updateGearComponentStatusInputSchema,
 		Permission:           PermissionWriteSafe,
-		ExternalWrite:        ExternalWritePolicy{Unavailable: "workshop entries commit separately"},
+		ExternalDescription:  "Store or retire a part. The user has to approve removing a mounted part in Skadia. To install a part use mount_workshop_parts if available, or the workshop in Skadia.",
+		ExternalWrite:        ExternalWritePolicy{Mode: ExternalDirect, MayNeedApproval: true},
 		Workshop:             true,
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
@@ -200,7 +202,8 @@ func RecordGearServiceEventTool() *Tool {
 		Description:          "Record a maintenance/service event for an owned gear component after user confirmation.",
 		InputSchema:          recordGearServiceEventInputSchema,
 		Permission:           PermissionWriteSafe,
-		ExternalWrite:        ExternalWritePolicy{Unavailable: "workshop entries commit separately"},
+		ExternalDescription:  "Record service on a part, optionally completing a maintenance task. For prices use record_receipt if available, or record the cost in Skadia." + workshopApproval,
+		ExternalWrite:        ExternalWritePolicy{Mode: ExternalDirect, MayNeedApproval: true},
 		Workshop:             true,
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
@@ -223,7 +226,8 @@ func CreateChainRotationTool() *Tool {
 		Description:          "Create a chain rotation group from existing chain component IDs on an owned gear item after user confirmation. The chain components must already exist.",
 		InputSchema:          createChainRotationInputSchema,
 		Permission:           PermissionWriteSafe,
-		ExternalWrite:        ExternalWritePolicy{Unavailable: "workshop entries commit separately"},
+		ExternalDescription:  "Create a rotation group of existing chains for one item of equipment in the workshop." + workshopApproval,
+		ExternalWrite:        ExternalWritePolicy{Mode: ExternalDirect, MayNeedApproval: true},
 		Workshop:             true,
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
@@ -245,7 +249,8 @@ func UpdateGearDefaultPredicatesTool() *Tool {
 		Description:          "Replace an owned gear item's default activity predicates after user confirmation.",
 		InputSchema:          updateGearDefaultPredicatesInputSchema,
 		Permission:           PermissionWriteSafe,
-		ExternalWrite:        ExternalWritePolicy{Unavailable: "workshop entries commit separately"},
+		ExternalDescription:  "Replace the default activity predicates of one item of equipment in the workshop." + workshopApproval,
+		ExternalWrite:        ExternalWritePolicy{Mode: ExternalDirect, MayNeedApproval: true},
 		Workshop:             true,
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
@@ -472,10 +477,7 @@ func executeRecordGearServiceEvent(ctx context.Context, deps *WriteExecutionDeps
 }
 
 func chainRotationSummary(name, gearName string, count int) WriteSummary {
-	return WriteSummary{
-		Text:   fmt.Sprintf("Create chain rotation %s for gear %s with %d components", name, gearName, count),
-		Params: map[string]any{"name": name, "gear": gearName, "count": count},
-	}
+	return workshopSummary("create_chain_rotation", map[string]any{"name": name, "gear": gearName, "count": count})
 }
 
 func batchSetGearSummary(gearName string, count int) WriteSummary {
@@ -612,10 +614,7 @@ func summarizeAddGearComponent(ctx context.Context, deps *Deps, userID string, a
 	if err != nil {
 		return WriteSummary{}, err
 	}
-	return WriteSummary{
-		Text:   fmt.Sprintf("Add component %s (%s) to gear %s", in.Name, in.Type, gearName),
-		Params: map[string]any{"component": in.Name, "type": in.Type, "gear": gearName},
-	}, nil
+	return workshopSummary("add_gear_component", map[string]any{"component": in.Name, "type": in.Type, "gear": gearName}), nil
 }
 
 func summarizeUpdateGearComponentStatus(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
@@ -627,10 +626,7 @@ func summarizeUpdateGearComponentStatus(ctx context.Context, deps *Deps, userID 
 	if err != nil {
 		return WriteSummary{}, err
 	}
-	return WriteSummary{
-		Text:   fmt.Sprintf("Set status of component %s to %s", name, in.Status),
-		Params: map[string]any{"component": name, "status": in.Status},
-	}, nil
+	return workshopSummary("update_gear_component_status", map[string]any{"component": name, "status": in.Status}), nil
 }
 
 func summarizeRecordGearServiceEvent(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
@@ -646,14 +642,7 @@ func summarizeRecordGearServiceEvent(ctx context.Context, deps *Deps, userID str
 	if in.Description != nil {
 		description = strings.TrimSpace(*in.Description)
 	}
-	text := description
-	if text == "" {
-		text = "Service event"
-	}
-	return WriteSummary{
-		Text:   fmt.Sprintf("Record %s for component %s on %s", text, name, in.PerformedAt),
-		Params: map[string]any{"description": description, "component": name, "date": in.PerformedAt},
-	}, nil
+	return workshopSummary("record_gear_service_event", map[string]any{"description": description, "component": name, "date": in.PerformedAt}), nil
 }
 
 func summarizeCreateChainRotation(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
@@ -681,10 +670,7 @@ func summarizeUpdateGearDefaultPredicates(ctx context.Context, deps *Deps, userI
 	if err != nil {
 		return WriteSummary{}, err
 	}
-	return WriteSummary{
-		Text:   fmt.Sprintf("Replace default predicates of gear %s (%d predicates)", gearName, len(predicates)),
-		Params: map[string]any{"gear": gearName, "count": len(predicates)},
-	}, nil
+	return workshopSummary("update_gear_default_predicates", map[string]any{"gear": gearName, "count": len(predicates)}), nil
 }
 
 func summarizeBatchSetActivityGear(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {

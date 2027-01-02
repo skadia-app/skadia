@@ -11736,6 +11736,17 @@
           "noLimit": "sin límite",
           "notDefault": "La base no cambia. La variante no pasa a ser el perfil predeterminado."
         },
+        "workshop": {
+          "effective": "{{name}} · A partir del {{time}} ({{zone}})",
+          "installed": "{{part}} · Montaje en {{place}} a partir del {{since}}",
+          "carried": "{{part}} permanece en el conjunto · En {{place}} desde el {{since}} hasta el {{until}}",
+          "other": "Otras piezas del mismo tipo en este soporte · {{names}}",
+          "tasks": "Tareas de mantenimiento · {{names}}",
+          "members": "Piezas de la rotación · {{names}}",
+          "removed": "{{part}} · Montaje en {{place}} desde el {{since}} · Desmontaje el {{until}}",
+          "usage": "Uso hasta el desmontaje · Actividades {{activities}} · {{distance}} · {{time}} en movimiento",
+          "unchanged": "Ya se ha alcanzado el estado solicitado. No cambiará nada."
+        },
         "tagLocation": {
           "assignmentWeather": "Si el tag tiene una ubicación, según la configuración de tu cuenta un servicio meteorológico externo puede recibir las coordenadas redondeadas a cuatro decimales y la fecha UTC de la grabación.",
           "links": "Grabaciones vinculadas directamente: {{assignments}}",

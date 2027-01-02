@@ -10,6 +10,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
 // A decision and a submission use the same slot. Only the account may set
@@ -23,6 +24,7 @@ type operationCall struct {
 	payload    *PreparedWrite
 	prepared   database.AgentOperation
 	prepareErr error
+	subject    workshop.Target
 }
 
 func (c *operationCall) filter() database.OperationFilter {
@@ -145,21 +147,18 @@ func (e *ExecutionEnvelope) authorizeOperation(ctx context.Context, c *operation
 }
 
 func (e *ExecutionEnvelope) prepareOperation(ctx context.Context, c *operationCall) error {
+	if c.tool.Workshop {
+		if err := c.validateWorkshopReferences(); err != nil {
+			return err
+		}
+	}
 	p, err := e.withServices(ctx, c.UserID).prepareWritePayload(dbaccount.AsReadOnly(ctx), c.tool, ConfirmableActionRequest{
 		UserID: c.UserID, SessionID: c.Access.ExternalID(), ToolCallID: operationCallID(c.RequestID), ToolName: c.ToolName, Args: c.Args, Caller: CallerContext{Access: c.Access}})
 	if err != nil {
 		return err
 	}
-	// Preparations can add the current revision, but never override one
-	// supplied by the program, including on a second preparation days later.
-	var original, current struct {
-		Version *int `json:"expected_version"`
-	}
-	if json.Unmarshal(c.Args, &original) != nil || json.Unmarshal(p.Args, &current) != nil {
-		return agent.ToolInputError("invalid change arguments")
-	}
-	if original.Version != nil && (current.Version == nil || *original.Version != *current.Version) {
-		return database.ErrRuleVersionMismatch
+	if err := checkPreparedVersion(c.Args, p.Args); err != nil {
+		return err
 	}
 	scopes := []string{}
 	for _, s := range slices.Concat(e.Registry.RequiredAreas(c.ToolName), c.tool.ExternalWrite.ReadAreas, p.ExternalScopes) {
@@ -183,7 +182,7 @@ func (e *ExecutionEnvelope) prepareOperation(ctx context.Context, c *operationCa
 	o := database.AgentOperation{AccessID: c.Access.ExternalID(), ToolName: c.ToolName, RequestID: c.RequestID,
 		Fingerprint: requestFingerprint(c.ToolName, c.Args), Scopes: scopes, Summary: p.Summary, Params: params,
 		NeedsApproval: c.id != 0 || c.tool.ExternalWrite.Mode == ExternalApproval || p.RequireManualConfirm || p.ExternalApproval}
-	if o.NeedsApproval {
+	if o.NeedsApproval && !c.tool.Workshop {
 		o.Request = c.Args
 		o.Preview, err = json.Marshal(p.Preview)
 		if err != nil {
@@ -197,5 +196,20 @@ func (e *ExecutionEnvelope) prepareOperation(ctx context.Context, c *operationCa
 	}
 	c.payload = p
 	c.prepared = o
+	return nil
+}
+
+func checkPreparedVersion(args, prepared json.RawMessage) error {
+	// Preparations can add the current revision, but never override one
+	// supplied by the program, including on a second preparation days later.
+	var original, current struct {
+		Version *int `json:"expected_version"`
+	}
+	if json.Unmarshal(args, &original) != nil || json.Unmarshal(prepared, &current) != nil {
+		return agent.ToolInputError("invalid change arguments")
+	}
+	if original.Version != nil && (current.Version == nil || *original.Version != *current.Version) {
+		return database.ErrRuleVersionMismatch
+	}
 	return nil
 }

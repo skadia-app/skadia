@@ -34,7 +34,7 @@ func (w *WorkshopWriter) gearReview(ctx context.Context, gearID string) (string,
 func (w *WorkshopWriter) UpdateGear(ctx context.Context, gearID string, update *model.GearUpdate) (*model.Gear, error) {
 	// The chat also edits defaults on proposals. These have no identity
 	// in the journal and must remain in the caller's transaction.
-	if w.tx != nil {
+	if w.tx != nil && w.review == nil {
 		review, err := w.gearReview(ctx, gearID)
 		if err != nil {
 			return nil, err

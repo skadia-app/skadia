@@ -383,6 +383,10 @@ func (w *WorkshopWriter) RecordGearStatus(ctx context.Context, gearID, status, w
 // workshopInstantIn reads a timestamp or a calendar day; a day starts at
 // midnight in zone.
 func workshopInstantIn(zone, value string) (time.Time, error) {
+	return workshopInstantBefore(zone, value, time.Now())
+}
+
+func workshopInstantBefore(zone, value string, now time.Time) (time.Time, error) {
 	value = strings.TrimSpace(value)
 	at, err := time.Parse(time.RFC3339Nano, value)
 	if err != nil {
@@ -394,7 +398,7 @@ func workshopInstantIn(zone, value string) (time.Time, error) {
 			return time.Time{}, invalidWorkshopf(WorkshopInvalidTime, "date %q", value)
 		}
 	}
-	if at.After(time.Now()) {
+	if at.After(now) {
 		return time.Time{}, invalidWorkshopf(WorkshopInvalidTime, "future date")
 	}
 	return at.UTC(), nil

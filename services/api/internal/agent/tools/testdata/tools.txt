@@ -38,10 +38,10 @@ segments
   query_segments | read | everyone | activities | external | - | - | -
 
 gear
-  add_gear_component | write | everyone | gear | none | one object | - | -
+  add_gear_component | write | everyone | gear | none | one object | - | own description
   batch_set_activity_gear | write | everyone | gear | none | counted objects | preview_activity_selection | -
-  create_chain_rotation | write | everyone | gear | none | several objects | gear_component_detail | -
-  create_gear | write | everyone | gear | none | counted objects, broad for some arguments | - | -
+  create_chain_rotation | write | everyone | gear | none | several objects | gear_component_detail | own description
+  create_gear | write | everyone | gear | none | counted objects, broad for some arguments | - | own description
   find_gear | read | everyone | gear | suggested_gear | - | - | own description
   gear_component_detail | read | everyone | gear | suggested_gear | - | - | -
   gear_list | read | everyone | gear | suggested_gear | - | - | -
@@ -51,12 +51,12 @@ gear
   get_gear_for_activity | read | everyone | gear | suggested_gear | - | - | -
   get_gear_stats | read | everyone | gear | suggested_gear | - | - | -
   query_gear_maintenance | read | everyone | gear | suggested_gear | - | - | -
-  record_gear_service_event | write | everyone | gear | none | one object | gear_component_detail | -
-  retire_gear | write | everyone | gear | none | one object | - | -
+  record_gear_service_event | write | everyone | gear | none | one object | gear_component_detail | own description
+  retire_gear | write | everyone | gear | none | one object | - | own description
   set_activity_gear | write | everyone | gear | none | one object | - | own description
-  update_gear_component_status | write | everyone | gear | none | one object | gear_component_detail | -
-  update_gear_default_predicates | write | everyone | gear | none | one object, broad | - | -
-  update_gear_metadata | write | everyone | gear | none | one object | - | -
+  update_gear_component_status | write | everyone | gear | none | one object | gear_component_detail | own description
+  update_gear_default_predicates | write | everyone | gear | none | one object, broad | - | own description
+  update_gear_metadata | write | everyone | gear | none | one object | - | own description
   workshop_costs | read | everyone | gear, documents | none | - | - | -
   workshop_mounts | read | everyone | gear | none | - | - | -
   workshop_parts | read | everyone | gear | none | - | - | -

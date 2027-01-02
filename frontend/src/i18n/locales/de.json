@@ -11736,6 +11736,17 @@
           "noLimit": "keine Grenze",
           "notDefault": "Die Basis bleibt unverändert. Die Variante wird nicht zum Standardprofil."
         },
+        "workshop": {
+          "effective": "{{name}} · Gilt ab {{time}} ({{zone}})",
+          "installed": "{{part}} · Einbau an {{place}} am {{since}}",
+          "carried": "{{part}} bleibt an der Baugruppe · An {{place}} vom {{since}} bis {{until}}",
+          "other": "Weitere Teile derselben Art an diesem Träger · {{names}}",
+          "tasks": "Wartungsaufgaben · {{names}}",
+          "members": "Teile der Wechselgruppe · {{names}}",
+          "removed": "{{part}} · Montiert an {{place}} seit {{since}} · Ausbau am {{until}}",
+          "usage": "Nutzung bis zum Ausbau · Aktivitäten {{activities}} · {{distance}} · {{time}} in Bewegung",
+          "unchanged": "Der gewünschte Stand ist bereits erreicht. Es ändert sich nichts."
+        },
         "tagLocation": {
           "assignmentWeather": "Hat das Tag einen Ort, kann ein externer Wetterdienst je nach deinen Kontoeinstellungen die auf vier Nachkommastellen gerundeten Koordinaten und das UTC-Datum der Aufnahme erhalten.",
           "links": "Direkt verknüpfte Aufnahmen: {{assignments}}",

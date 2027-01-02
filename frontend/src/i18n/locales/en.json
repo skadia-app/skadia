@@ -11736,6 +11736,17 @@
           "noLimit": "no limit",
           "notDefault": "The base stays unchanged. The variant does not become the default profile."
         },
+        "workshop": {
+          "effective": "{{name}} · Effective from {{time}} ({{zone}})",
+          "installed": "{{part}} · Install on {{place}} from {{since}}",
+          "carried": "{{part}} stays on the assembly · On {{place}} from {{since}} to {{until}}",
+          "other": "Other parts of the same type on this holder · {{names}}",
+          "tasks": "Maintenance tasks · {{names}}",
+          "members": "Parts in the rotation · {{names}}",
+          "removed": "{{part}} · Mounted on {{place}} since {{since}} · Removal on {{until}}",
+          "usage": "Usage up to removal · Activities {{activities}} · {{distance}} · {{time}} moving time",
+          "unchanged": "The requested change is already in place. Nothing will change."
+        },
         "tagLocation": {
           "assignmentWeather": "If the tag has a location, an external weather service may receive the coordinates rounded to four decimal places and the UTC date of the recording, depending on your account settings.",
           "links": "Directly linked recordings: {{assignments}}",

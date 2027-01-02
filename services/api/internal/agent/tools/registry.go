@@ -192,8 +192,9 @@ type PreparedWrite struct {
 
 type WriteExecutionDeps struct {
 	*Deps
-	Tx       pgx.Tx
-	workshop *database.WorkshopWriter
+	Tx               pgx.Tx
+	workshop         *database.WorkshopWriter
+	externalWorkshop bool
 	// Taken is what BoundWrite.Take removed for this change.
 	Taken []byte
 	// AfterCommit work runs on its own once the action is recorded as executed.

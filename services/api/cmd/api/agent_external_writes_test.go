@@ -264,12 +264,15 @@ func TestExternalAgentsChangeOnlyTheirAreas(t *testing.T) {
 		offered("create_tag", true)
 		offered("get_change_status", true)
 		offered("rename_activity", false)
+		offered("create_gear", false)
 		s.refused(key, "rename_activity", "synthetic:name", rename, "activities")
-		s.refused(key, "create_gear", "synthetic:gear", `{"name":"Synthetic bike","type":"bike"}`, "not available")
+		s.refused(key, "create_gear", "synthetic:gear", `{"name":"Synthetic bike","gear_type":"bike"}`, "may not change this area: gear")
 		if n := s.count(`SELECT count(*) FROM activities WHERE id = $1 AND title = 'Synthetic outing'`, activity); n != 1 {
 			t.Error("the activity has changed")
 		}
 		s.made(key, "create_tag", "synthetic:one", `{"name":"Synthetic one"}`)
+		s.permit(user, access.Access.ID, all, []string{"tags", "gear"})
+		offered("create_gear", true)
 
 		// An area a program can change nothing in, and one it may not read.
 		version := s.list(user)[0].Version
@@ -284,6 +287,7 @@ func TestExternalAgentsChangeOnlyTheirAreas(t *testing.T) {
 		s.permit(user, access.Access.ID, all, []string{})
 		s.want(http.StatusConflict, "access_changed", user.token, http.MethodPut, path, put(`["tags"]`, `["tags"]`, version))
 		offered("create_tag", false)
+		offered("create_gear", false)
 		s.refused(key, "create_tag", "synthetic:two", `{"name":"Synthetic two"}`, "tags")
 		if got := stored(); len(got) != 0 {
 			t.Errorf("changeable = %v", got)

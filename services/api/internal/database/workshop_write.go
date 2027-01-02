@@ -59,6 +59,7 @@ type WorkshopRequest struct {
 	Digest    string            `json:"digest,omitempty"`
 	// source is set only by the server for changes it derives itself.
 	source string
+	now    time.Time
 	// asked names the parts whose mountings the findings of planned changes
 	// ask about.
 	asked     map[string]bool
@@ -341,6 +342,7 @@ type workshopCommit struct {
 	// borrowed means the caller already holds the workshop lock and
 	// continues after the journal write with the original projection rights.
 	borrowed bool
+	review   *WorkshopReview
 }
 
 const WorkshopAttempts = 10
@@ -476,6 +478,8 @@ func (c workshopCommit) prepareWorkshop(ctx context.Context, tx pgx.Tx, userID s
 	return err
 }
 
+// The first pass of an external operation enters here without acquiring
+// inventory locks. The review always stops that pass before any writes.
 func applyWorkshopTx(ctx context.Context, tx pgx.Tx, userID string, r WorkshopRequest, hash string, c workshopCommit) (WorkshopResult, error) {
 	var empty WorkshopResult
 	s, err := loadWorkshopSnapshot(ctx, tx, userID)
@@ -488,7 +492,7 @@ func applyWorkshopTx(ctx context.Context, tx pgx.Tx, userID string, r WorkshopRe
 				return empty, err
 			}
 			if len(r.Changes) == 0 {
-				return empty, nil
+				return empty, c.review.check(s, WorkshopPreview{}, s.projection)
 			}
 		}
 		// A derived change has no client preview to compare against.
@@ -496,6 +500,9 @@ func applyWorkshopTx(ctx context.Context, tx pgx.Tx, userID string, r WorkshopRe
 		if hash, err = r.hash(userID); err != nil {
 			return empty, err
 		}
+	}
+	if c.review != nil {
+		r.now = c.review.now
 	}
 	preview, p, err := s.planRequest(ctx, tx, r, hash)
 	if err != nil {
@@ -512,6 +519,9 @@ func applyWorkshopTx(ctx context.Context, tx pgx.Tx, userID string, r WorkshopRe
 	}
 	if len(preview.blocking()) > 0 {
 		return empty, &WorkshopInvalidError{Condition: WorkshopInvalidUnsettled, Issues: preview.blocking()}
+	}
+	if err = c.review.check(s, preview, p); err != nil {
+		return empty, err
 	}
 	return c.storeWorkshop(ctx, tx, s, r, hash, preview, p)
 }
@@ -967,7 +977,7 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 		if change.Target.LocalRef != "" && change.Target.ID != "" {
 			return preview, p, invalidWorkshop(WorkshopInvalidRequest, nil)
 		}
-		if change.At.IsZero() || change.At.After(time.Now()) || (i > 0 && change.Order <= r.Changes[i-1].Order) {
+		if change.At.IsZero() || change.At.After(cmp.Or(r.now, time.Now())) || (i > 0 && change.Order <= r.Changes[i-1].Order) {
 			return preview, p, invalidWorkshop(WorkshopInvalidTime, nil)
 		}
 		sequence++

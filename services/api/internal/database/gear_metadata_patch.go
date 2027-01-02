@@ -133,7 +133,7 @@ func (w *WorkshopWriter) ApplyGearMetadataPatch(ctx context.Context, gearID stri
 	if err != nil {
 		return false, err
 	}
-	if review == workshop.ReviewPending {
+	if review == workshop.ReviewPending && w.review == nil {
 		return w.db.applyGearMetadataPatchProposalTx(ctx, w.tx, w.owner, gearID, patch)
 	}
 	return w.applyGearMetadataPatchWorkshop(ctx, gearID, patch)
