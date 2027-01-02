@@ -364,25 +364,32 @@ func TestPrivacyMaskTrack_Cases(t *testing.T) {
 		// return passage leave and re-enter at the same boundary point but are
 		// separated by the masked turnaround, so they stay two parts.
 		{"turnaround inside zone", "'" + ptLineWKT(11, 11.005, 11.01, 11.005, 11) + "'", circleSQL("11.01", "200"), 2},
+		{"track crossing itself inside overlapping zones", "'LINESTRING(11 47,11.02 47,11.02 47.004,11.01 47.004,11.01 46.996)'",
+			`ST_Union(` + circleSQL("11.009", "150") + `, ` + circleSQL("11.011", "150") + `)`, 3},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var (
-				parts  int
-				inZone bool
-				typ    string
+				parts   int
+				inZone  bool
+				missing float64
+				typ     string
 			)
 			if err := pool.QueryRow(ctx, `
 				SELECT ST_NumGeometries(m), GeometryType(m),
-				       ST_Intersects(m, ST_Buffer(z, -0.00001))
-				FROM (SELECT skadia_privacy_mask_track(ST_GeomFromText(`+tc.track+`, 4326), z) AS m, z
-				      FROM (SELECT `+tc.zones+` AS z) zz) q`,
-			).Scan(&parts, &typ, &inZone); err != nil {
+				       ST_Intersects(m, ST_Buffer(z, -0.00001)),
+				       ST_Length(ST_Difference(ST_Difference(track, z), ST_Buffer(m, 0.00001)))
+				FROM (SELECT track, z, skadia_privacy_mask_track(track, z) AS m
+				      FROM (SELECT ST_GeomFromText(`+tc.track+`, 4326) AS track, `+tc.zones+` AS z) zz) q`,
+			).Scan(&parts, &typ, &inZone, &missing); err != nil {
 				t.Fatalf("mask: %v", err)
 			}
 			if typ != "MULTILINESTRING" || parts != tc.wantParts || inZone {
 				t.Fatalf("got %s with %d parts (inside zone=%v), want MULTILINESTRING with %d parts outside the zone",
 					typ, parts, inZone, tc.wantParts)
+			}
+			if missing > 0 {
+				t.Fatalf("%v degrees of the track outside the zone are hidden too", missing)
 			}
 		})
 	}
