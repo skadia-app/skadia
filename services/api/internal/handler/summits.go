@@ -16,18 +16,22 @@ import (
 
 // summitVisitResponse is the JSON representation of a visited summit.
 type summitVisitResponse struct {
-	OsmType      *string  `json:"osm_type"`
-	OsmID        *int64   `json:"osm_id"`
-	Category     string   `json:"category"`
-	Subtype      *string  `json:"subtype"`
-	Name         string   `json:"name"`
-	ElevationM   *float64 `json:"elevation_m"`
-	VisitCount   int      `json:"visit_count"`
-	FirstVisit   string   `json:"first_visit"`
-	LastVisit    string   `json:"last_visit"`
-	Lat          *float64 `json:"lat"`
-	Lng          *float64 `json:"lng"`
-	CountryCodes []string `json:"country_codes"`
+	OsmType    *string  `json:"osm_type"`
+	OsmID      *int64   `json:"osm_id"`
+	Category   string   `json:"category"`
+	Subtype    *string  `json:"subtype"`
+	Name       string   `json:"name"`
+	ElevationM *float64 `json:"elevation_m"`
+	VisitCount int      `json:"visit_count"`
+	// Unnamed tells that name is only a stand-in.
+	Unnamed    bool   `json:"unnamed"`
+	FirstVisit string `json:"first_visit"`
+	// FirstVisitDay is the local date on which the outing of the first visit began.
+	FirstVisitDay string   `json:"first_visit_day"`
+	LastVisit     string   `json:"last_visit"`
+	Lat           *float64 `json:"lat"`
+	Lng           *float64 `json:"lng"`
+	CountryCodes  []string `json:"country_codes"`
 }
 
 // GetSummitCollection returns all summits and passes (including saddles)
@@ -84,18 +88,20 @@ func (h *Handler) GetSummitCollection(w http.ResponseWriter, r *http.Request) {
 			codes = []string{}
 		}
 		resp = append(resp, summitVisitResponse{
-			OsmType:      s.OsmType,
-			OsmID:        s.OsmID,
-			Category:     s.Category,
-			Subtype:      s.Subtype,
-			Name:         s.Name,
-			ElevationM:   s.ElevationM,
-			VisitCount:   s.VisitCount,
-			FirstVisit:   s.FirstVisit.Format("2006-01-02T15:04:05Z"),
-			LastVisit:    s.LastVisit.Format("2006-01-02T15:04:05Z"),
-			Lat:          s.Lat,
-			Lng:          s.Lng,
-			CountryCodes: codes,
+			OsmType:       s.OsmType,
+			OsmID:         s.OsmID,
+			Category:      s.Category,
+			Subtype:       s.Subtype,
+			Name:          s.Name,
+			ElevationM:    s.ElevationM,
+			VisitCount:    s.VisitCount,
+			Unnamed:       s.Unnamed,
+			FirstVisit:    s.FirstVisit.Format("2006-01-02T15:04:05Z"),
+			FirstVisitDay: s.FirstVisitDay,
+			LastVisit:     s.LastVisit.Format("2006-01-02T15:04:05Z"),
+			Lat:           s.Lat,
+			Lng:           s.Lng,
+			CountryCodes:  codes,
 		})
 	}
 
