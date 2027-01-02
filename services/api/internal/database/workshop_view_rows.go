@@ -57,27 +57,24 @@ func (s *workshopSnapshot) selection(usage workshopUsage, v *WorkshopView) *work
 func (s *workshopSnapshot) view(q WorkshopQuery, now time.Time) (WorkshopView, error) {
 	var empty WorkshopView
 	var redirected string
-	if q.Gear != "" {
-		if t := s.projection.Merges[workshopGear(q.Gear)]; t.ID != "" {
-			redirected, q.Gear = q.Gear, t.ID
-		}
-	}
 	if q.Part != "" {
-		if t := s.projection.Merges[workshopPart(q.Part)]; t.ID != "" {
-			if redirected == "" {
-				redirected = q.Part
-			}
-			q.Part = t.ID
+		if t := s.projection.Holder(workshopPart(q.Part)); t.ID != q.Part {
+			redirected, q.Part = q.Part, t.ID
 		}
 	}
-	if id := s.projection.Redirects[q.Gear]; id != "" {
-		if q.Part != "" && q.Part != id {
-			return empty, ErrWorkshopTarget
-		}
-		if redirected == "" {
+	if q.Gear != "" {
+		t := s.projection.Holder(workshopGear(q.Gear))
+		if t != workshopGear(q.Gear) {
 			redirected = q.Gear
 		}
-		q.Part, q.Gear, q.View = id, "", "part"
+		if t.Kind == workshop.PartTarget {
+			if q.Part != "" && q.Part != t.ID {
+				return empty, ErrWorkshopTarget
+			}
+			q.Part, q.Gear, q.View = t.ID, "", "part"
+		} else {
+			q.Gear = t.ID
+		}
 	}
 	if err := q.normalize(); err != nil {
 		return empty, err

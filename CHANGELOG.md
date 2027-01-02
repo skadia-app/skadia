@@ -354,6 +354,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 ### Fixed
 
 - For accounts with many activities, Skadia finds out faster which recordings belong to the same trip.
+- Opening an old gear link in the workshop now leads to the current part even if the gear was converted to a part and later merged with another one.
 - New summits appear in the summit collection as soon as an import or a new evaluation of an activity is finished. The list could keep its old entries for some minutes.
 - A saved polygon zone keeps its stored pin when you switch on the offset pin or change the outline, as long as the pin lies inside. Before, it moved to the center of the zone.
 - If the offset pin of a private zone lies outside the zone, saving puts it back to the center, as the editor says. Before, the pin stayed outside.
