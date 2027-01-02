@@ -8,6 +8,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Added
 
+- See what a private zone hides while you draw it. The editor shows your trips and leaves out the lines inside the zone under a light gray veil. The gap follows the zone when you move or resize it. Your other active zones are shown too, and you can switch off the trips.
 - Connected programs with permission to run free queries can use `describe_sql` to see the tables, columns and types available to their access, with units and usage notes.
 - If nothing matches in a period, connected agent programs and the chat assistant learn the date of the last activity that matches the other filters, or that there is none in any period.
 - Connected agent programs and the chat assistant can read several activity statistics in one step, for example distance, ascent and time by month. `aggregate_stats` takes the list `metrics` for this.
@@ -344,6 +345,9 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 ### Fixed
 
 - New summits appear in the summit collection as soon as an import or a new evaluation of an activity is finished. The list could keep its old entries for some minutes.
+- A saved polygon zone keeps its stored pin when you switch on the offset pin or change the outline, as long as the pin lies inside. Before, it moved to the center of the zone.
+- If the offset pin of a private zone lies outside the zone, saving puts it back to the center, as the editor says. Before, the pin stayed outside.
+- The map in the editors for private zones and location tags shows changes to a zone right away, also while map tiles are still loading.
 - When you ask the chat assistant or a connected agent program for commutes, lists, places, segments and selections now decide by the same rule as the statistics which activities are commutes. Activities you tagged as a commute by hand were missing from them.
 - Times on segments in answers of the chat assistant and of connected agent programs have the local date on which the activity began, like the list of activities and the segment page. Rides late in the evening or early in the morning could show the day before or after. A period, such as the last seven days, also selects them by this date.
 - Dates the chat assistant writes as 2026-12-06 appear in the date format of your language. Code and links stay as they are.
