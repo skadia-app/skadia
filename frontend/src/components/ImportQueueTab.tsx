@@ -339,9 +339,10 @@ function ImageAmbiguousItem({ item, onRefresh }: ItemProps) {
   const [search, setSearch] = useState(EMPTY_SEARCH)
 
   const candidates = item.metadata?.ambiguous_candidates ?? []
-  // A suggestion can be gone once the list has loaded again.
-  const selectedActivityId =
-    search.activityId || (candidates.some(c => c.activity_id === suggestedId) ? suggestedId : '')
+  // Forget a suggestion that disappeared, even if a later refresh brings it back.
+  const currentSuggestion = candidates.some(c => c.activity_id === suggestedId) ? suggestedId : ''
+  if (suggestedId !== currentSuggestion) setSuggestedId(currentSuggestion)
+  const selectedActivityId = search.activityId || currentSuggestion
 
   return (
     <div className="space-y-3">

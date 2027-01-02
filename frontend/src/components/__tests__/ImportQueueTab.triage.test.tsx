@@ -236,6 +236,16 @@ describe('ImportQueueTab triage', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: /Synthetic ride/ })).not.toBeInTheDocument())
     expect(assign).toBeDisabled()
 
+    mocks.fetchImportQueue.mockResolvedValue([photo(ride, run)])
+    await act(() => queryClient.invalidateQueries())
+    const restored = await screen.findByRole('button', { name: /Synthetic ride/ })
+    expect(restored).toHaveAttribute('aria-pressed', 'false')
+    expect(assign).toBeDisabled()
+
+    fireEvent.click(restored)
+    expect(restored).toHaveAttribute('aria-pressed', 'true')
+    expect(assign).toBeEnabled()
+
     fireEvent.click(screen.getByRole('button', { name: /Synthetic run/ }))
     mocks.assignQueueItem.mockResolvedValue({})
     fireEvent.click(assign)
