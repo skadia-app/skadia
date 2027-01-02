@@ -174,6 +174,14 @@ func NearestNodeFiltered(g *Graph, lat, lon float64, filter func(nodeID uint32) 
 	return bestNode, bestDist
 }
 
+// NodeAt returns the node at exactly the given coordinate.
+func NodeAt(g *Graph, at CoordKey) (localID uint32, found bool) {
+	localID, dist := NearestNodeFiltered(g, float64(at.Lat)/1e7, float64(at.Lon)/1e7, func(node uint32) bool {
+		return g.NodeLat[node] == at.Lat && g.NodeLon[node] == at.Lon
+	})
+	return localID, dist != math.MaxUint16
+}
+
 func mortonCode(row, col uint32) uint64 {
 	return interleave(uint64(row)) | (interleave(uint64(col)) << 1)
 }

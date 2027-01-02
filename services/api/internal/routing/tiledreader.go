@@ -5,6 +5,7 @@ import (
 	"container/list"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -30,31 +31,48 @@ func NewTiledGraphReader(tileDir string, maxBytes int64) *TiledGraphReader {
 	}
 }
 
-// forEachBorderTwin calls fn for every neighbor tile of tileID that holds the
-// border node localID of g as well, with the number of the node there. It asks
-// the loaded neighbor each time: a tile may be replaced while the reader is in
-// use, and only the index in the same file knows the numbers of its nodes.
+// forEachBorderTwin calls fn for every other tile that holds the border node
+// localID of g as well, with the number of the node there. It asks the loaded
+// tile each time: a tile may be replaced while the reader is in use, and only
+// the same file knows the numbers of its nodes.
 // A neighbor that does not cover a node of this tile has nothing to add there
 // and is not asked. At the edge of the map, that saves looking for its file.
+// A way without crossings can also end far outside this tile. Its end has the
+// rest of its ways in the tile it lies in, which may not be a direct neighbor.
 func (r *TiledGraphReader) forEachBorderTwin(g *graph.Graph, tileID, localID uint32,
-	fn func(neighbor *graph.Graph, neighborTileID, neighborLocalID uint32)) {
+	fn func(other *graph.Graph, otherTileID, otherLocalID uint32)) {
 	if localID >= uint32(len(g.IsBorder)) || !g.IsBorder[localID] {
 		return
 	}
-	coordKey := graph.CoordKeyToInt64(graph.CoordKey{Lat: g.NodeLat[localID], Lon: g.NodeLon[localID]})
-	lat, lon := float64(g.NodeLat[localID])/1e7, float64(g.NodeLon[localID])/1e7
+	coord := graph.CoordKey{Lat: g.NodeLat[localID], Lon: g.NodeLon[localID]}
+	coordKey := graph.CoordKeyToInt64(coord)
+	lat, lon := float64(coord.Lat)/1e7, float64(coord.Lon)/1e7
 	covered := graph.TileCovers(tileID, lat, lon)
+	home := graph.TileIDFromCoord(lat, lon)
 	nids, ncount := graph.NeighborTileIDs(tileID)
-	for _, neighborTileID := range nids[:ncount] {
-		if covered && !graph.TileCovers(neighborTileID, lat, lon) {
+	tileIDs := nids[:ncount]
+	if !covered && !slices.Contains(tileIDs, home) {
+		tileIDs = append(tileIDs, home)
+	}
+	for _, otherTileID := range tileIDs {
+		if covered && !graph.TileCovers(otherTileID, lat, lon) {
 			continue
 		}
-		neighbor := r.tile(neighborTileID)
-		if neighbor == nil || neighbor.BorderIndex == nil {
+		other := r.tile(otherTileID)
+		if other == nil {
 			continue
 		}
-		if neighborLocalID, found := neighbor.BorderIndex.Lookup(coordKey); found {
-			fn(neighbor, neighborTileID, neighborLocalID)
+		var otherLocalID uint32
+		found := false
+		if other.BorderIndex != nil {
+			otherLocalID, found = other.BorderIndex.Lookup(coordKey)
+		}
+		if !found && !covered && otherTileID == home {
+			// The index only has the nodes near the border of that tile.
+			otherLocalID, found = graph.NodeAt(other, coord)
+		}
+		if found {
+			fn(other, otherTileID, otherLocalID)
 		}
 	}
 }

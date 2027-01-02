@@ -51,8 +51,34 @@ func (csr *UnifiedCSR) Close() {
 // EdgeCostFunc computes edge cost factors from tag bits.
 type EdgeCostFunc func(tags1, tags2 uint64) EdgeCostFactors
 
+// farWayEnds returns, for each tile, the nodes in it at which a way from another
+// tile ends that does not cover them. They join the tiles like border nodes, but
+// the tile they lie in does not mark them.
+func farWayEnds(tileDir string, tiles []TileScanResult) map[uint32]map[int64]bool {
+	ends := make(map[uint32]map[int64]bool)
+	for _, tile := range tiles {
+		g, err := DeserializeMmap(TileFilePath(tileDir, tile.TileID))
+		if err != nil {
+			continue // The node mapping reports it.
+		}
+		for i, isBorder := range g.IsBorder {
+			lat, lon := float64(g.NodeLat[i])/1e7, float64(g.NodeLon[i])/1e7
+			if !isBorder || TileCovers(tile.TileID, lat, lon) {
+				continue
+			}
+			home := TileIDFromCoord(lat, lon)
+			if ends[home] == nil {
+				ends[home] = make(map[int64]bool)
+			}
+			ends[home][CoordKeyToInt64(CoordKey{Lat: g.NodeLat[i], Lon: g.NodeLon[i]})] = true
+		}
+		g.closeMmap()
+	}
+	return ends
+}
+
 // BuildUnifiedCSR merges all tiles into a flat CSR for Dijkstra preprocessing.
-// Border nodes are deduplicated via CoordKeyToInt64. Cross-tile edges arise
+// Border nodes and farWayEnds are deduplicated via CoordKeyToInt64. Cross-tile edges arise
 // automatically: the same physical node in 2 tiles gets the same denseID,
 // so local edges from both tiles connect the graph.
 // The returned []TileScanResult is the same slice produced by ScanTilesForLandmarks;
@@ -80,6 +106,7 @@ func BuildUnifiedCSR(
 
 	borderDedup := make(map[int64]uint32, len(tileFiles)*1000) // CoordKey → denseID
 	nodeMapping := make(map[uint32][]uint32, len(tileFiles))   // tileID → localID → denseID
+	farEnds := farWayEnds(tileDir, tileFiles)
 	var nextDenseID uint32
 
 	for ti, tf := range tileFiles {
@@ -91,9 +118,10 @@ func BuildUnifiedCSR(
 		}
 
 		mapping := make([]uint32, g.NodeCount)
+		farEndsHere := farEnds[tf.TileID]
 		for i := range g.NodeCount {
-			if g.IsBorder != nil && i < uint32(len(g.IsBorder)) && g.IsBorder[i] {
-				coordKey := CoordKeyToInt64(CoordKey{Lat: g.NodeLat[i], Lon: g.NodeLon[i]})
+			coordKey := CoordKeyToInt64(CoordKey{Lat: g.NodeLat[i], Lon: g.NodeLon[i]})
+			if g.IsBorder != nil && i < uint32(len(g.IsBorder)) && g.IsBorder[i] || farEndsHere[coordKey] {
 				if existing, ok := borderDedup[coordKey]; ok {
 					mapping[i] = existing
 					continue
