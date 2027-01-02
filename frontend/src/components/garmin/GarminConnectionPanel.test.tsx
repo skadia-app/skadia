@@ -102,11 +102,10 @@ describe('GarminConnectionPanel', () => {
     expect(submit).toBeDisabled()
     await user.type(screen.getByLabelText('Schlüssel'), ' synthetic-key ')
     await user.click(submit)
-    // The server knows which day is 30 days ago.
     expect(api.connectGarmin).toHaveBeenCalledWith({
       api_key: 'synthetic-key',
       key_expires_on: null,
-      since: undefined,
+      since: 'all',
     })
 
     // Everything missing is chosen, and only the newest year is open.
@@ -137,7 +136,10 @@ describe('GarminConnectionPanel', () => {
     show('import', null)
     api.connectGarmin.mockRejectedValue(new ApiError(422, '', { error: 'garmin_key_rejected' }))
     await user.click(await screen.findByRole('button', { name: 'Garmin verbinden' }))
+    await user.selectOptions(screen.getByLabelText('Daten ab'), 'Letzte 30 Tage')
     await user.type(screen.getByLabelText('Schlüssel'), 'wrong{Enter}')
+    // The server knows which day is 30 days ago.
+    expect(api.connectGarmin.mock.calls[0][0]).toMatchObject({ since: undefined })
     expect(await screen.findByRole('alert')).toHaveTextContent('Garmin nimmt diesen Schlüssel nicht an.')
     expect(screen.getByLabelText('Schlüssel')).toHaveValue('wrong')
   })
