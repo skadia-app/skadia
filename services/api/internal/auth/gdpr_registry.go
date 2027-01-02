@@ -32,6 +32,7 @@ var GDPRRegistry = map[string]TableCategory{
 	"activity_photos":              Export,
 	"activity_developer_apps":      Export,
 	"agent_accesses":               Export, // names and rights of the agent accesses, never their keys
+	"agent_operations":             Export, // change history without pending requests
 	"automation_rules":             Export,
 	"best_effort_exclusions":       Export,
 	"best_efforts":                 Export, // ableitbar aber günstig; teuer zu recomputen
@@ -303,6 +304,7 @@ var ExportedTables = []string{
 	"chat_sessions",
 	"chat_messages",
 	"agent_accesses",
+	"agent_operations",
 	"chat_write_trust",
 	"route_photos",
 	"gear_documents",

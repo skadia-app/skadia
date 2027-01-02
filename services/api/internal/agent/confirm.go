@@ -854,6 +854,7 @@ func (m *ConfirmationManager) gcLoop(ctx context.Context) {
 		case now := <-gcTicker.C:
 			m.resolveExpired(ctx, now)
 			m.sweepRouteReferences(ctx)
+			m.sweepOperations(ctx)
 		case <-pollCh:
 			if m.hasPendingLocal() {
 				m.syncPendingFromDB(ctx)
@@ -1170,4 +1171,17 @@ func (r *ChatRegistration) PreparedWrite(ctx context.Context, user, session, cal
 		return ConfirmResponse{}, nil, false
 	}
 	return c.response(), bytes.Clone(p.Args), true
+}
+
+func (m *ConfirmationManager) sweepOperations(ctx context.Context) {
+	if m.pool == nil {
+		return
+	}
+	ctx, cancel := confirmDBContext(dbaccount.System(ctx, dbaccount.Cleanup))
+	defer cancel()
+	if _, err := m.pool.Exec(ctx, `UPDATE agent_operations SET preview_hash=NULL
+ WHERE audit_id IN (SELECT audit_id FROM agent_operations
+ WHERE has_request AND expires_at <= statement_timestamp() FOR UPDATE SKIP LOCKED)`); err != nil && !errors.Is(err, context.Canceled) {
+		slog.Warn("operation cleanup failed", "error", err)
+	}
 }

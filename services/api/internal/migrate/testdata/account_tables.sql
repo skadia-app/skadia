@@ -154,7 +154,7 @@ DO $$
 DECLARE
     f record; actor name:=skadia_db_role('skadia_account');
     a uuid := (SELECT id FROM subjects WHERE n=1);
-    stmt text; target uuid; expected_rows int;
+    stmt text; target text; expected_rows int;
 BEGIN
     PERFORM set_config('app.current_user_id',a::text,true);
     FOR f IN SELECT c.rel,a1.attname,p.rel parent,NOT a1.attnotnull AS optional,c.mutable AND c.kind<>'series' AND p.rel<>c.rel AS creates FROM pg_constraint k
@@ -164,13 +164,13 @@ BEGIN
         WHERE k.contype='f' AND cardinality(k.conkey)=1 AND a1.attname<>c.col
         UNION SELECT rel,'activity_id','activities',false,false FROM class WHERE rel='segment_efforts' LOOP
         stmt:=format('UPDATE %I SET %I=',f.rel,f.attname);
-        PERFORM pg_temp.check_rows(actor,stmt||quote_literal(pg_temp.key_for(f.parent,1)),1);
-        PERFORM pg_temp.check_rows(actor,stmt||quote_literal(pg_temp.key_for(f.parent,2)),-1);
-        PERFORM pg_temp.check_rows(actor,stmt||quote_literal(gen_random_uuid()),-1);
+        PERFORM pg_temp.check_rows(actor,stmt||quote_literal(pg_temp.reference_key(f.parent,1)),1);
+        PERFORM pg_temp.check_rows(actor,stmt||quote_literal(pg_temp.reference_key(f.parent,2)),-1);
+        PERFORM pg_temp.check_rows(actor,stmt||quote_literal(pg_temp.reference_key(f.parent,3)),-1);
         IF f.optional THEN PERFORM pg_temp.check_rows(actor,stmt||'NULL',1); END IF;
         CONTINUE WHEN NOT f.creates;
-        FOR target,expected_rows IN SELECT pg_temp.key_for(f.parent,1),1 UNION ALL SELECT pg_temp.key_for(f.parent,2),-1
-            UNION ALL SELECT gen_random_uuid(),-1 UNION ALL SELECT NULL,1 WHERE f.optional LOOP
+        FOR target,expected_rows IN SELECT pg_temp.reference_key(f.parent,1),1 UNION ALL SELECT pg_temp.reference_key(f.parent,2),-1
+            UNION ALL SELECT pg_temp.reference_key(f.parent,3),-1 UNION ALL SELECT NULL,1 WHERE f.optional LOOP
             PERFORM pg_temp.check_rows(actor,format('DELETE FROM %I; ',f.rel)||
                 pg_temp.example(f.rel::regclass,1,jsonb_build_object(f.attname,target)),expected_rows);
         END LOOP;

@@ -664,3 +664,52 @@ func TestConfirmationManagerReconnect(t *testing.T) {
 		}
 	}
 }
+
+func TestOperationCleanup(t *testing.T) {
+	pool, user := confirmTestPGPool(t)
+	setup := testdb.Open(t)
+	ctx := t.Context()
+	_, err := setup.Exec(ctx, `WITH access AS (
+ INSERT INTO agent_accesses(user_id,kind,name,read_scopes) VALUES ($1,'external','Sample','[]') RETURNING id
+ ), slots AS (
+ INSERT INTO agent_audit_log(user_id,session_id,tool_call_id,tool_name,args,result_status)
+ SELECT $1,id,n::text,'sample','{}','pending' FROM access CROSS JOIN generate_series(-3,1,2) n
+ RETURNING id,session_id,tool_call_id
+ )
+ INSERT INTO agent_operations(audit_id,user_id,access_id,access_name,request_id,fingerprint,read_scopes,needs_approval,summary,expires_at,request,preview,preview_hash)
+ SELECT id,$1,session_id,'Sample',tool_call_id,'hash','{}',true,'Example',now()+tool_call_id::int*interval '1 day','request','{}','hash' FROM slots`, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager := &ConfirmationManager{pool: pool}
+	// A concurrent removal may already have locked one expired row.
+	tx, err := setup.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.WithoutCancel(ctx))
+	if _, err := tx.Exec(ctx, "SELECT audit_id FROM agent_operations WHERE user_id=$1 AND request_id='-3' FOR UPDATE", user); err != nil {
+		t.Fatal(err)
+	}
+	manager.sweepOperations(ctx)
+	var ok bool
+	err = setup.QueryRow(ctx, `SELECT bool_and(has_request=(request_id<>'-1')) FROM agent_operations WHERE user_id=$1`, user).Scan(&ok)
+	if err != nil || !ok {
+		t.Fatal("expected only the unlocked expired request to be cleared", err)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	manager.sweepOperations(ctx)
+	err = setup.QueryRow(ctx, `SELECT count(*)=3 AND bool_and(has_request=(expires_at>now()) AND (preview IS NULL)=(expires_at<now()) AND a.result_status='pending')
+ FROM agent_operations o JOIN agent_audit_log a ON a.id=o.audit_id WHERE o.user_id=$1`, user).Scan(&ok)
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	cleanup := dbaccount.System(ctx, dbaccount.Cleanup)
+	err = pool.QueryRow(cleanup, `SELECT bool_or(has_column_privilege(current_user,'agent_operations',col,'SELECT'))
+ FROM unnest(ARRAY['request','preview','preview_hash']) col`).Scan(&ok)
+	if err != nil || ok {
+		t.Error("cleanup access to pending data", ok, err)
+	}
+}

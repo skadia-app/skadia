@@ -1,8 +1,6 @@
 package migrate
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -17,18 +15,7 @@ import (
 // owner, which a run as superuser would never show.
 func TestMigration_AgentExternalAccesses_RoundTrip(t *testing.T) {
 	ctx := t.Context()
-	files := map[string]string{}
-	for _, way := range []string{"up", "down"} {
-		names, err := filepath.Glob("migrations/*_agent_external_accesses." + way + ".sql")
-		if err != nil || len(names) != 1 {
-			t.Fatalf("%s migration: %q, %v", way, names, err)
-		}
-		raw, err := os.ReadFile(names[0])
-		if err != nil {
-			t.Fatal(err)
-		}
-		files[way] = string(raw)
-	}
+	files := migrationScripts(t, "agent_external_accesses")
 	tx, err := testdb.Open(t).Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -58,6 +45,8 @@ func TestMigration_AgentExternalAccesses_RoundTrip(t *testing.T) {
 		}
 		return out
 	}
+	// Restore the schema before operations referenced the access key.
+	exec(migrationScripts(t, "agent_operations")["down"])
 	installed := state()
 	if !strings.Contains(installed, "agent_accesses t t") || strings.Contains(installed, "Classify reference") {
 		t.Fatalf("installed state:\n%s", installed)

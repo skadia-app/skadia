@@ -18,6 +18,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Ask in chat or from a connected agent program for the statistics of your gear and see which entries are whole bikes or shoes and which are parts. `get_gear_stats` counts both, and `find_gear` names the kind of each match, as `gear_list` already does.
 - In chat and in connected agent programs, each entry of the service history names the ID of the part, or of the bike for work on the bike itself. `gear_service_events` returns it as `component_id` or `gear_id`.
 - Ask in chat or from a connected agent program when maintenance is due and learn whether the date is fixed or an estimate. An estimate names the range of days, and a fixed date next to it stays visible. If days or rides are still missing for an estimate, the answer says how many.
+- Account exports include a new file for change history from connected programs. It is empty until external writes become available. Request contents and previews are excluded.
 - If nothing matches in a period, connected agent programs and the chat assistant learn the date of the last activity that matches the other filters, or that there is none in any period.
 - Connected agent programs and the chat assistant can read several activity statistics in one step, for example distance, ascent and time by month. `aggregate_stats` takes the list `metrics` for this.
 - Add activities without GPS directly from the details of a location tag on the map. The list offers the same search, sport filter and selection as the Assignment panel.
