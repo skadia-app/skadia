@@ -11,7 +11,7 @@ import logging
 import re
 import wave
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from config import HF_HOME, ML_GPU_DEVICE
@@ -29,6 +29,7 @@ REQUEST_SECONDS = 100  # With waiting, the card and the fallback. The API and th
 CHECK_SECONDS = 0.5
 CARD_START_SECONDS = 15
 CARD_SECONDS = 20
+RESERVE_SECONDS = 2  # For finding the speech, before the model starts.
 CHECK_TEXT = "and so my fellow americans ask not what your country can do for you ask what you can do for your country"
 
 
@@ -85,6 +86,7 @@ class Transcript:
     text: str
     samples: int  # Audio from the start that is finished.
     speech: bool
+    incomplete: bool = False  # The model stopped early, so words are missing.
 
 
 def _path(files: ModelFiles) -> str:
@@ -142,19 +144,20 @@ class SpeechProcess(ModelProcess):
         if re.findall(r"[a-z]+", answer.text.lower()) != CHECK_TEXT.split():
             raise ValueError("Wrong words for the test recording on the graphics card")
 
-    async def _ask(self, pcm: bytes, language: str | None, final: bool) -> Transcript:
+    async def _ask(self, pcm: bytes, language: str | None, final: bool, seconds: float = 0) -> Transcript:
+        """Without seconds to spare, speech that ends the model early gets no second try."""
         process = self.process
         if process is None:
             raise RuntimeError("Speech process not started")
-        header = {"bytes": len(pcm), "language": language, "final": final}
+        header = {"bytes": len(pcm), "language": language, "final": final, "seconds": seconds}
         process.stdin.write(json.dumps(header).encode() + b"\n" + pcm)
         await process.stdin.drain()
         await expect(process.stdout, b"V")
         size = int.from_bytes(await process.stdout.readexactly(4), "little")
-        answer = json.loads(await process.stdout.readexactly(size))
-        if answer.pop("truncated"):
+        answer = Transcript(**json.loads(await process.stdout.readexactly(size)))
+        if answer.incomplete:
             logger.warning("Speech model stopped before the end of a recording")
-        return Transcript(**answer)
+        return answer
 
     # ── Files ──
 
@@ -266,11 +269,11 @@ class SpeechProcess(ModelProcess):
             if not files.ready.is_set() or not await files.available():
                 raise SpeechError("loading")
         try:
-            async with asyncio.timeout(REQUEST_SECONDS), self._turn():
+            async with asyncio.timeout(REQUEST_SECONDS) as limit, self._turn():
                 if await abandoned():
                     raise SpeechError("busy")
                 self._use(model)
-                answer = await self._recognize(pcm, language, final)
+                answer = await self._recognize(pcm, language, final, limit.when())
         except TimeoutError:
             raise SpeechError("too_slow") from None
         except SpeechError:
@@ -279,18 +282,22 @@ class SpeechProcess(ModelProcess):
             # The type is enough. A message could repeat what was said.
             logger.warning("Speech recognition failed: %s", type(exc).__name__)
             raise SpeechError("failed") from None
-        return Transcript(remove_fillers(answer.text, language or ""), answer.samples, answer.speech)
+        return replace(answer, text=remove_fillers(answer.text, language or ""))
 
-    async def _recognize(self, pcm: bytes, language: str | None, final: bool) -> Transcript:
+    async def _recognize(self, pcm: bytes, language: str | None, final: bool, end: float) -> Transcript:
         force_cpu = False
         while True:
             async with self.running(force_cpu):
                 if not pcm:
                     return Transcript("", 0, False)
                 on_card = self._gpu
+                seconds = end - asyncio.get_running_loop().time()
+                if on_card:
+                    seconds = min(seconds, CARD_SECONDS)
+                seconds -= RESERVE_SECONDS
                 try:
                     async with asyncio.timeout(CARD_SECONDS if on_card else None):
-                        answer = await self._ask(pcm, language, final)
+                        answer = await self._ask(pcm, language, final, seconds)
                 except asyncio.CancelledError as exc:
                     # Too slow or the service stops. Neither means that the CPU is broken.
                     if on_card:

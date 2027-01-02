@@ -65,6 +65,8 @@ type SpeechText struct {
 	Text    string `json:"text"`
 	Samples int    `json:"samples"` // audio from the start that is finished
 	Speech  bool   `json:"speech"`
+	// Incomplete is set when the model stopped early and words are missing.
+	Incomplete bool `json:"incomplete"`
 }
 
 // SpeechState returns the state of a model. It never starts a download.

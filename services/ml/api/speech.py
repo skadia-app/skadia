@@ -1,5 +1,7 @@
 """Speech recognition for dictation. Errors are fixed codes and never repeat the input."""
 
+from dataclasses import asdict
+
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -25,6 +27,7 @@ class SpeechText(BaseModel):
     text: str
     samples: int
     speech: bool
+    incomplete: bool
 
 
 def _error(code: str, status: int = 400) -> JSONResponse:
@@ -78,4 +81,4 @@ async def recognize(
         )
     except SpeechError as exc:
         return _error(str(exc), STATUS[str(exc)])
-    return SpeechText(text=result.text, samples=result.samples, speech=result.speech)
+    return SpeechText(**asdict(result))

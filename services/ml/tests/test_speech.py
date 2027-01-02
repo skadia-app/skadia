@@ -19,7 +19,7 @@ import nats_consumer
 from api import speech as speech_api
 from models import model_process, speech_model, speech_process
 from models.model_files import ModelFiles
-from models.speech_cut import EDGE, FORCED, FORCED_FROM, KEEP, RATE, Segment, choose_cut, spoken_part
+from models.speech_cut import EDGE, FORCED, FORCED_FROM, KEEP, RATE, Segment, choose_cut, halves, spoken_part
 from models.speech_process import SpeechError, SpeechProcess, Transcript
 from models.speech_text import remove_fillers
 from tests.test_clip import tiny_model
@@ -105,6 +105,15 @@ def test_only_speech_with_short_edges_is_recognized():
     assert len(spoken_part(pcm, speech, 4 * RATE)) == 0
 
 
+def test_halves_meet_at_a_quiet_place():
+    pcm, _ = sound(0, 10)
+    pcm[6 * RATE : 6 * RATE + RATE // 2] = 0
+    first, second = halves(pcm)
+    assert 6 * RATE < len(first) < 6.5 * RATE
+    assert np.array_equal(np.concatenate([first, second]), pcm)
+    assert halves(pcm[: 4 * RATE - 1]) == []
+
+
 # ── Filler words ──
 
 
@@ -176,8 +185,14 @@ class Model:
     def run(self, pcm, language):
         global runs
         runs += 1
+        if card and runs == 1 and action == 'check ends early':
+            error = Truncated()
+            error.partial_result = types.SimpleNamespace(text='And so,')
+            raise error
         if card and runs == 1:
             return types.SimpleNamespace(text='Something else.' if action == 'wrong' else CHECK)
+        if card and action == 'check ends early':
+            return types.SimpleNamespace(text=CHECK if runs == 2 else '')
         if card and action == 'crash':
             os.kill(os.getpid(), signal.SIGKILL)
         if card and action == 'memory':
@@ -186,7 +201,11 @@ class Model:
             os.kill(os.getpid(), signal.SIGSTOP)
         if action == 'broken':
             raise RuntimeError('secret words')
-        if action == 'truncated':
+        whole = len(pcm) > 64000
+        if action in {'late', 'slow half'}:
+            now, passed = time.monotonic(), 7 if action == 'late' else 5 if whole else 9
+            time.monotonic = lambda: now + passed
+        if action in {'truncated', 'late'} or (action in {'long', 'slow half'} and whole):
             error = Truncated()
             error.partial_result = types.SimpleNamespace(text='secret beginning')
             raise error
@@ -238,7 +257,7 @@ async def dictation(tmp_path, monkeypatch):
     audio = io.BytesIO()
     with wave.open(audio, "wb") as recorded:
         recorded.setparams((1, 2, RATE, 0, "NONE", ""))
-        recorded.writeframes(recording(0, 3))
+        recorded.writeframes(recording(0, 5))
     check = files(tmp_path, "check.wav", audio.getvalue())
     speech = SpeechProcess(models, files(tmp_path, "vad"), check, "/dev/dri/renderD128")
     for name in models:
@@ -278,6 +297,47 @@ async def test_finished_speech_comes_back_as_text(dictation):
     answer = await speech.transcribe("nano", recording(0, 2), None, True, present)
     assert answer == Transcript("nano card None 2.0", 2 * RATE, True)
     assert driver.starts == ["card"]
+
+
+async def test_speech_that_ends_the_model_early_is_recognized_in_halves(dictation):
+    speech, driver = dictation
+    driver.action = "long"
+    pcm = recording(0, 5)
+    answer = await speech.transcribe("nano", pcm, "de", True, present)
+    words = answer.text.split()
+    assert words[:3] == words[4:7] == ["nano", "card", "de"]
+    assert float(words[3]) + float(words[7]) == pytest.approx(5, abs=0.11)
+    assert (answer.samples, answer.incomplete) == (5 * RATE, False)
+    assert driver.starts == ["card"]
+
+
+TWICE = "secret beginning secret beginning"
+
+
+@pytest.mark.parametrize(
+    ("device", "action", "length", "text"),
+    [
+        ("card", "truncated", 2, "secret beginning"),
+        ("card", "truncated", 5, TWICE),
+        ("card", "late", 5, "secret beginning"),  # No time for the halves.
+        ("", "late", 5, TWICE),  # The CPU may take longer.
+        ("card", "slow half", 5, "nano card de"),  # No time for the other half.
+    ],
+)
+async def test_missing_words_are_reported(dictation, device, action, length, text):
+    speech, driver = dictation
+    speech.device, driver.action = device, action
+    answer = await speech.transcribe("nano", recording(0, length), "de", True, present)
+    assert (answer.samples, answer.speech, answer.incomplete) == (length * RATE, True, True)
+    assert answer.text.rstrip(" .0123456789") == text
+    assert driver.starts == ["card" if device else "cpu"]
+
+
+async def test_the_check_of_the_card_gets_no_second_try(dictation):
+    speech, driver = dictation
+    driver.action = "check ends early"
+    assert " cpu " in (await speech.transcribe("nano", WORD, "de", False, present)).text
+    assert (await speech.state("nano"))["runs_on"] == {"state": "cpu", "reason": "check"}
 
 
 @pytest.mark.parametrize(
@@ -596,7 +656,12 @@ async def client(dictation, monkeypatch):
 async def test_routes(client):
     http, _ = client
     answer = await http.post("/speech/recognize", params={"model": "nano", "language": "de"}, content=WORD)
-    assert answer.json() == {"text": "nano card de 1.5", "samples": int(2.5 * RATE), "speech": True}
+    assert answer.json() == {
+        "text": "nano card de 1.5",
+        "samples": int(2.5 * RATE),
+        "speech": True,
+        "incomplete": False,
+    }
     state = (await http.get("/speech/state", params={"model": "nano"})).json()
     assert (state["state"], state["runs_on"]["state"]) == ("ready", "gpu")
     assert state["installed"] == {"nano": 4, "large": 5}
