@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
@@ -140,10 +141,11 @@ func TestCommuteFilterIsTheSameInEveryTool(t *testing.T) {
 	}
 	// The source of a fusion is found by its id only and goes by its own flag.
 	exec(`UPDATE activities SET is_commute = true WHERE id = $1`, id["source"])
-	for want, count := range map[string]int{"true": 1, "false": 0} {
+	const excluded = agent.ToolInputError("activity_ids contains an activity excluded by the selection filters")
+	for want, refusal := range map[string]error{"true": nil, "false": excluded} {
 		preview, err := executePreviewActivitySelection(dbaccount.As(t.Context(), seed.UserID), &PreviewExecutionDeps{Readonly: testdb.OpenReadonly(t), today: selectionToday},
 			seed.UserID, json.RawMessage(`{"activity_ids":["`+id["source"]+`"],"is_commute":`+want+`}`))
-		if count == 0 && err == nil || count == 1 && (err != nil || preview.(map[string]any)["count"] != 1) {
+		if err != refusal || err == nil && preview.(map[string]any)["count"] != 1 {
 			t.Errorf("fusion source, is_commute %s: %v, %v", want, preview, err)
 		}
 	}
