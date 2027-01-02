@@ -44,6 +44,8 @@ func workshopResult(p *database.WorkshopPage, q database.WorkshopRead) map[strin
 		}
 	case "costs":
 		rows = workshopBookings(p, q, out)
+	case "places":
+		rows = workshopPlaceRows(p, out)
 	}
 	maps.Copy(out, catalogPage(p.Total, q.Offset, rows))
 	return out
@@ -81,6 +83,66 @@ func workshopPartEntry(part database.WorkshopRow) map[string]any {
 		row["attached_since"], row["since_attachment"] = at.DirectSince, workshopCounters(part.SinceDirect)
 	}
 	return row
+}
+
+// Nothing of the account is repeated but the keys of the places to choose from.
+var workshopMountRefusals = map[database.WorkshopMountReason]string{
+	database.WorkshopMountTwice:      "A part or a place for one part appears twice. Name each only once.",
+	database.WorkshopMountDay:        "The day must be an existing date as YYYY-MM-DD.",
+	database.WorkshopMountFuture:     "The day must not be in the future.",
+	database.WorkshopMountPurchase:   "The day is before the purchase of the part.",
+	database.WorkshopMountNotStored:  "The part is not in storage. Moving a mounted part or changing its day or place is only possible in the workshop in Skadia.",
+	database.WorkshopMountLater:      "The part has later entries. Installing it before them is only possible in the workshop in Skadia.",
+	database.WorkshopMountRotation:   "The part belongs to a rotation. Mount it in the workshop in Skadia.",
+	database.WorkshopMountHolder:     "The bike or assembly was no longer in use on that day.",
+	database.WorkshopMountNoPlace:    "The part does not fit there. Use workshop_places for the places that take it.",
+	database.WorkshopMountPlaces:     "Several places fit. Ask the user and name one of these slots: ",
+	database.WorkshopMountGap:        "The place was taken for a part of the time since that day. This is only possible in the workshop in Skadia.",
+	database.WorkshopMountOccupied:   "Another part has the place. Name every part that leaves in replaces. workshop_places lists them.",
+	database.WorkshopMountNotThere:   "A part named in replaces is not at this place since that day.",
+	database.WorkshopMountFillChoice: "Replacing the part opens an assembly with sealant. Ask the user whether to keep or discard it.",
+	database.WorkshopMountNoFill:     "The sealant choice does not apply here. Leave it out.",
+	database.WorkshopMountIntervals:  "The replaced parts have different rules for the same maintenance interval. Ask the user, then set continue_intervals to false or swap the parts in the workshop in Skadia.",
+	database.WorkshopMountPreview:    "The workshop has questions about this installation. It is only possible in the workshop in Skadia.",
+}
+
+func workshopPlaceRows(p *database.WorkshopPage, out map[string]any) []map[string]any {
+	out["day"] = p.Day
+	if _, existing := p.Targets["part"]; existing {
+		out["part_mountable"] = p.NotMountable == ""
+		if p.NotMountable != "" {
+			out["part_not_mountable_reason"] = workshopMountRefusals[p.NotMountable]
+		}
+	}
+	rows := make([]map[string]any, 0, len(p.Places))
+	for _, place := range p.Places {
+		occupants := make([]map[string]any, 0, len(place.Occupants))
+		for _, o := range place.Occupants {
+			row := map[string]any{"part_id": o.PartID, "name": o.Name, "type_key": o.TypeKey, "position_unclear": o.Unclear}
+			if since := o.MountedSince(); o.SinceUnknown {
+				row["since_unknown"] = true
+			} else if !since.IsZero() {
+				row["since"] = since
+			}
+			if !o.End.IsZero() {
+				row["until"] = o.End
+			}
+			occupants = append(occupants, row)
+		}
+		label := p.Labels[place.Holder]
+		row := map[string]any{"holder_id": place.Holder.ID, "holder_kind": place.Holder.Kind, "holder_name": label.Name, "holder_type_key": label.TypeKey,
+			"slot": place.Slot, "state": place.State, "holds_several": place.Several, "occupants": occupants, "sealant_choice_needed": place.HasFill}
+		for key, value := range map[string]string{"label": place.Labels["en"], "side": place.Side, "gear_position": place.GearSlot} {
+			if value != "" {
+				row[key] = value
+			}
+		}
+		if len(place.Unsure) > 0 {
+			row["unsure"] = place.Unsure
+		}
+		rows = append(rows, row)
+	}
+	return rows
 }
 
 func workshopBookings(p *database.WorkshopPage, q database.WorkshopRead, out map[string]any) []map[string]any {

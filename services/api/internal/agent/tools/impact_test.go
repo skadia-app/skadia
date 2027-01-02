@@ -55,6 +55,7 @@ func TestWriteImpactForObjects(t *testing.T) {
 		{"create_gear", `{"name":"Sample bike","gear_type":"bike"}`, objectCount{n: 1, known: true}},
 		{"create_gear", `{"name":"Sample bike","gear_type":"bike","components":[{"name":"Chain A","type":"chain"},{"name":"Tire B","type":"tire"}]}`, objectCount{n: 3, known: true}},
 		{"create_chain_rotation", `{"gear_id":"` + c + `","name":"Rotation","component_ids":["` + a + `","` + b + `"]}`, objectCount{n: 3, known: true}},
+		{"mount_workshop_parts", `{"mounts":[{"part_id":"` + a + `"},{"part_id":"` + b + `"}]}`, objectCount{n: 2, known: true}},
 		{"start_recompute_activities", `{"activity_ids":["` + a + `","` + b + `"]}`, objectCount{n: 2, known: true}},
 		{"start_recompute_activities", `not json`, objectCount{}},
 	}

@@ -109,6 +109,9 @@ func (d AssemblyDefinition) isFill() bool {
 	return d.Defaults != nil && d.Defaults.Behavior == catalog.BehaviorFill
 }
 
+// IsFill reports whether a part is material inside an assembly, like sealant.
+func IsFill(r catalog.Registry, d AssemblyDefinition) bool { return d.resolve(r).isFill() }
+
 func (d AssemblyDefinition) slot(key string) (catalog.WorkshopSlot, bool) {
 	if d.Template == nil {
 		return catalog.WorkshopSlot{}, false

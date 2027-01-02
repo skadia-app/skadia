@@ -51,7 +51,7 @@ var refusedWithout = map[agent.ReadScope][]string{
 		"gear_component_detail", "gear_list", "gear_service_events", "gear_summary", "get_gear_for_activity",
 		"get_gear_stats", "query_gear_maintenance", "record_gear_service_event", "retire_gear", "set_activity_gear",
 		"update_gear_component_status", "update_gear_default_predicates", "update_gear_metadata",
-		"workshop_costs", "workshop_mounts", "workshop_parts",
+		"workshop_costs", "workshop_mounts", "workshop_parts", "workshop_places",
 	},
 	agent.ScopeDocuments:     {"get_gear_documents", "search_documents", "workshop_costs"},
 	agent.ScopeDocumentsText: {},

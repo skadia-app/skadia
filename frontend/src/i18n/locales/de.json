@@ -11019,6 +11019,7 @@
         "update_gear_component_status": "Komponentenstatus ändern",
         "record_gear_service_event": "Service-Ereignis erfassen",
         "create_chain_rotation": "Kettenrotation anlegen",
+        "mount_workshop_parts": "Werkstattteile einbauen",
         "update_gear_default_predicates": "Gear-Standards ändern",
         "import_recordings": "Aufzeichnungen importieren",
         "import_routes": "Touren importieren",
@@ -11842,12 +11843,22 @@
         "workshop": {
           "effective": "{{name}} · Gilt ab {{time}} ({{zone}})",
           "installed": "{{part}} · Einbau an {{place}} am {{since}}",
+          "used": "{{part}} · Zählt an {{place}} ab {{since}}",
+          "usedUntil": "{{part}} · Zählt an {{place}} vom {{since}} bis {{until}}",
           "carried": "{{part}} bleibt an der Baugruppe · An {{place}} vom {{since}} bis {{until}}",
-          "other": "Weitere Teile derselben Art an diesem Träger · {{names}}",
+          "carriedUnknown": "{{part}} bleibt an der Baugruppe · An {{place}} bis {{until}}, Beginn nicht bekannt",
+          "other": "Weitere Teile, die an diesem Platz sitzen könnten · {{names}}",
           "tasks": "Wartungsaufgaben · {{names}}",
           "members": "Teile der Wechselgruppe · {{names}}",
           "removed": "{{part}} · Montiert an {{place}} seit {{since}} · Ausbau am {{until}}",
+          "removedUnknown": "{{part}} · Montiert an {{place}}, Beginn nicht bekannt · Ausbau am {{until}}",
           "usage": "Nutzung bis zum Ausbau · Aktivitäten {{activities}} · {{distance}} · {{time}} in Bewegung",
+          "usageAtLeast": "Nutzung bis zum Ausbau, mindestens · Aktivitäten {{activities}} · {{distance}} · {{time}} in Bewegung",
+          "outcome": "{{part}} · Danach: {{state}}",
+          "intervals": "Übernommenes Wartungsintervall, ab dem Einbau neu gezählt · {{name}} · {{rule}}",
+          "keepFill": "Füllung beibehalten · {{name}}",
+          "discardFill": "Füllung entsorgen · {{name}}",
+          "counts": "Aktivitäten ab dem Einbau zählen für das neue Teil.",
           "unchanged": "Der gewünschte Stand ist bereits erreicht. Es ändert sich nichts."
         },
         "tagLocation": {
@@ -12051,6 +12062,11 @@
           "summary": "Kettenrotation {{name}} für Gear {{gear}} mit {{count}} Komponenten anlegen",
           "summary_one": "Kettenrotation {{name}} für Gear {{gear}} mit {{count}} Komponente anlegen",
           "summary_other": "Kettenrotation {{name}} für Gear {{gear}} mit {{count}} Komponenten anlegen"
+        },
+        "mount_workshop_parts": {
+          "summary": "{{count}} Teile aus dem Lager einbauen",
+          "summary_one": "{{count}} Teil aus dem Lager einbauen",
+          "summary_other": "{{count}} Teile aus dem Lager einbauen"
         },
         "update_gear_default_predicates": {
           "summary": "Standardbedingungen von Gear {{gear}} ersetzen ({{count}} Bedingungen)",

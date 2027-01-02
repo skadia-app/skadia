@@ -182,6 +182,7 @@ func TestWriteSummaryParamsMatchDeclaration(t *testing.T) {
 		"create_chain_rotation":               q(`{"gear_id":"%s","name":"Rotation","component_ids":["%s","%s"]}`, fx.gearID, componentID, componentB),
 		"update_gear_default_predicates":      q(`{"gear_id":"%s","predicates":[{"sport_type":"cycling"}]}`, fx.gearID),
 		"batch_set_activity_gear":             q(`{"gear_id":"%s","role_key":"primary","activity_ids":["%s"]}`, fx.gearID, activityID),
+		"mount_workshop_parts":                q(`{"mounts":[{"part_id":"%s","holder_id":"%s","holder_kind":"gear","day":"2026-05-13"}]}`, componentID, fx.gearID),
 		"record_health_metric":                q(`{"metric_kind":"weight_kg","date_iso":"2026-05-12","kg":82.4}`),
 		"create_routing_profile_variant":      q(`{"base_profile_key":"%s","changes":{"forest_bonus":0.8},"name":"Summary Variant"}`, profile.ID),
 	}

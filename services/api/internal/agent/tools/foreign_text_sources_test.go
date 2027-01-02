@@ -29,6 +29,7 @@ var noneToolSourceReviews = map[string]map[string]string{
 	"workshop_parts":  {"gear_documents": "only the costs branch checks receipts, parts return confirmed inventory only"},
 	"workshop_mounts": {"gear_documents": "only the costs branch checks receipts, intervals return positions and counters"},
 	"workshop_costs":  {"gear_documents": "only receipt IDs and existence flags leave the workshop reader"},
+	"workshop_places": {"gear_documents": "the costs branch and the trial plan only check receipts, places return holders, positions and the parts there"},
 	"gear_service_events": {
 		"gear_documents": "not read: currentWorkshop, which loads the history, fills the type WorkshopView, and the walk also follows the function of that name with its photo IDs and receipt titles; the result has only the user's own entries and the item's name and type",
 	},

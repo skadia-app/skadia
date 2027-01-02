@@ -108,6 +108,7 @@ func WriteGearTools() []*Tool {
 		SetActivityGearTool(),
 		AddGearComponentTool(),
 		UpdateGearComponentStatusTool(),
+		MountWorkshopPartsTool(),
 		RecordGearServiceEventTool(),
 		CreateChainRotationTool(),
 		UpdateGearDefaultPredicatesTool(),
@@ -785,6 +786,11 @@ func workshopSummary(tool string, p map[string]any) WriteSummary {
 			description = "Service event"
 		}
 		text = fmt.Sprintf("Record %s for component %s on %s", description, p["component"], p["date"])
+	case "mount_workshop_parts":
+		text = "Install 1 workshop part"
+		if p["count"] != 1 {
+			text = fmt.Sprintf("Install %v workshop parts", p["count"])
+		}
 	case "update_gear_default_predicates":
 		text = fmt.Sprintf("Replace default predicates of gear %s (%v predicates)", p["gear"], p["count"])
 	}

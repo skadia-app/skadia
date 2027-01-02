@@ -377,7 +377,8 @@
     "update_tag",
     "workshop_costs",
     "workshop_mounts",
-    "workshop_parts"
+    "workshop_parts",
+    "workshop_places"
   ],
   "rest": {
     "model": "model",

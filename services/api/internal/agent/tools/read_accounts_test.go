@@ -27,6 +27,7 @@ var readCases = map[string]struct{ args, has string }{
 	"workshop_parts":                 {`{"part_id":"$part$"}`, "Own Chain"},
 	"workshop_mounts":                {`{"gear_id":"$gear$"}`, "$gear$"},
 	"workshop_costs":                 {`{"gear_id":"$gear$"}`, "$gear$"},
+	"workshop_places":                {`{"gear_id":"$gear$","type_key":"bike.chain"}`, "$gear$"},
 	"query_activities":               {`{"date_from":"2025-06-01","date_to":"2025-08-01"}`, `Own Tour`},
 	"aggregate_stats":                {`{"metric":"count","days":30}`, `"value":2`},
 	"aggregate_time_series":          {`{"metric":"count","bucket":"year","days":30}`, `"value":2`},

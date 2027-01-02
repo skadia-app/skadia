@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/gear/catalog"
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
@@ -19,7 +21,10 @@ type WorkshopReview struct {
 	now       time.Time
 	Subject   workshop.Target
 	Preflight bool
-	Allow     func(WorkshopDecision) (bool, error)
+	// several marks a request with more than one installation, even if only
+	// one of them is left to record.
+	several bool
+	Allow   func(WorkshopDecision) (bool, error)
 }
 
 var ErrWorkshopPreviewOnly = errors.New("workshop change awaiting review")
@@ -44,7 +49,10 @@ type WorkshopDecision struct {
 	Direct        bool                     `json:"direct"`
 	Changes       []WorkshopDecisionChange `json:"changes"`
 	Installations []WorkshopInstallation   `json:"installations,omitempty"`
-	Removals      []WorkshopRemoval        `json:"removals,omitempty"`
+	// Uses lists where the installed parts, and those they bring along, count
+	// from then on, as far as the installations do not say it themselves.
+	Uses     []WorkshopNewUse  `json:"uses,omitempty"`
+	Removals []WorkshopRemoval `json:"removals,omitempty"`
 }
 
 type WorkshopDecisionChange struct {
@@ -70,24 +78,63 @@ type WorkshopInstallation struct {
 	Gear     string           `json:"gear,omitempty"`
 	ParentID string           `json:"parentId,omitempty"`
 	Parent   string           `json:"parent,omitempty"`
-	Position string           `json:"position"`
-	Since    time.Time        `json:"since"`
+	WorkshopSpot
+	Since time.Time `json:"since"`
+	// Intervals lists the maintenance the part continues from an old one.
+	Intervals []WorkshopContinuedInterval `json:"intervals,omitempty"`
+	// Fills says what becomes of the material in an assembly it opens.
+	Fills []WorkshopFillChoice `json:"fills,omitempty"`
+}
+
+// WorkshopSpot is a position as recorded. A layout of the account brings its
+// own names for its positions.
+type WorkshopSpot struct {
+	Position string         `json:"position"`
+	Labels   catalog.Labels `json:"positionLabels,omitempty"`
+}
+
+type WorkshopNewUse struct {
+	PartID string `json:"partId"`
+	Part   string `json:"part"`
+	GearID string `json:"gearId"`
+	Gear   string `json:"gear"`
+	WorkshopSpot
+	Since time.Time `json:"since"`
+	Until time.Time `json:"until,omitzero"`
+}
+
+type WorkshopContinuedInterval struct {
+	Key            string                          `json:"key,omitempty"`
+	Name           string                          `json:"name"`
+	Conditions     []workshop.MaintenanceCondition `json:"conditions"`
+	WarningPercent *float64                        `json:"warningPercent,omitempty"`
+}
+
+type WorkshopFillChoice struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
 }
 
 type WorkshopRemoval struct {
-	Carried     bool      `json:"carried,omitempty"`
-	PartID      string    `json:"partId"`
-	Part        string    `json:"part"`
-	GearID      string    `json:"gearId,omitempty"`
-	Gear        string    `json:"gear,omitempty"`
-	ParentID    string    `json:"parentId,omitempty"`
-	Parent      string    `json:"parent,omitempty"`
-	Position    string    `json:"position"`
-	Since       time.Time `json:"since"`
-	Until       time.Time `json:"until"`
-	Activities  float64   `json:"activities"`
-	DistanceM   float64   `json:"distanceM"`
-	MovingTimeS float64   `json:"movingTimeS"`
+	Carried  bool   `json:"carried,omitempty"`
+	PartID   string `json:"partId"`
+	Part     string `json:"part"`
+	GearID   string `json:"gearId,omitempty"`
+	Gear     string `json:"gear,omitempty"`
+	ParentID string `json:"parentId,omitempty"`
+	Parent   string `json:"parent,omitempty"`
+	WorkshopSpot
+	Since time.Time `json:"since"`
+	// SinceUnknown marks a mounting from older records without a known start.
+	SinceUnknown bool      `json:"sinceUnknown,omitempty"`
+	Until        time.Time `json:"until"`
+	// State is what the part is afterwards, for one taken off itself.
+	State       string  `json:"state,omitempty"`
+	Activities  float64 `json:"activities"`
+	DistanceM   float64 `json:"distanceM"`
+	MovingTimeS float64 `json:"movingTimeS"`
+	// AtLeast marks usage that the activities prove only in part.
+	AtLeast bool `json:"atLeast,omitempty"`
 }
 
 func (r *WorkshopReview) check(s *workshopSnapshot, preview WorkshopPreview, p workshop.Projection) error {
@@ -98,6 +145,7 @@ func (r *WorkshopReview) check(s *workshopSnapshot, preview WorkshopPreview, p w
 	if err != nil {
 		return err
 	}
+	decision.Direct = decision.Direct && !r.several
 	if r.Subject.ID != "" {
 		if _, err := s.resolve(r.Subject.Kind, r.Subject.ID); err != nil {
 			return err
@@ -137,44 +185,144 @@ func (s *workshopSnapshot) workshopDecision(preview WorkshopPreview, p workshop.
 		d.Direct = d.Direct && direct && op.Supersedes == "" && op.BeforeID == ""
 		d.Changes = append(d.Changes, change)
 	}
-	d.Removals = s.reviewRemovals(preview.MountImpact, submitted)
+	if d.Removals, err = s.reviewRemovals(preview.MountImpact, p, submitted); err != nil {
+		return d, err
+	}
+	d.Uses = s.reviewUses(preview.MountImpact, p, created)
+	registry := p.WithRecordedTypes(s.catalog).WorkshopCatalog()
 	for _, span := range preview.MountImpact.After.Direct {
 		if !span.End.IsZero() {
 			continue
 		}
-		other := s.unplacedNeighbours(p, span, created)
+		other := s.unplacedNeighbours(registry, p, span, preview.MountImpact.After.Effective, created)
 		if len(other) > 0 {
 			d.Direct = false
 		}
 		part, gear, parent := workshopPart(span.PartID), workshopGear(span.GearID), workshopPart(span.ParentID)
-		d.Installations = append(d.Installations, WorkshopInstallation{
+		installation := WorkshopInstallation{
 			PartID: cmp.Or(created[part], part.ID), Part: s.byTarget[part].Name,
 			GearID: cmp.Or(created[gear], gear.ID), Gear: s.byTarget[gear].Name,
 			ParentID: cmp.Or(created[parent], parent.ID), Parent: s.byTarget[parent].Name,
-			Position: span.Slot, Since: span.Start, Other: other,
-		})
+			WorkshopSpot: recordedSpot(p, directParent(span), span.Slot, span.Start), Since: span.Start, Other: other,
+		}
+		if err := s.reviewInstallation(&installation, preview.Operations, part); err != nil {
+			return d, err
+		}
+		d.Installations = append(d.Installations, installation)
 	}
 	return d, nil
 }
 
-// An unnamed position cannot prove that a second part of the same kind
-// belongs alongside the first one. Include all such neighbours in the
-// approval, including parts created by this request.
-func (s *workshopSnapshot) unplacedNeighbours(p workshop.Projection, span workshop.DirectSpan, created map[workshop.Target]string) []WorkshopDetail {
-	if span.Slot != "" {
-		return nil
-	}
-	var out []WorkshopDetail
-	for _, m := range p.Timeline.Direct {
-		if m.PartID == span.PartID || !m.End.IsZero() || m.GearID != span.GearID || m.ParentID != span.ParentID {
+// reviewInstallation adds what the same request records with a mounting.
+func (s *workshopSnapshot) reviewInstallation(i *WorkshopInstallation, ops []workshop.Operation, part workshop.Target) error {
+	for _, op := range ops {
+		if op.Target != part || op.Kind != "move" && op.Kind != "service" {
 			continue
 		}
-		t := workshopPart(m.PartID)
-		if s.byTarget[t].TypeKey == s.byTarget[workshopPart(span.PartID)].TypeKey {
-			out = append(out, WorkshopDetail{ID: cmp.Or(created[t], t.ID), Name: s.byTarget[t].Name})
+		effects, err := workshop.DecodeEffects(op)
+		if err != nil {
+			return err
+		}
+		for _, a := range effects.Actions {
+			if a.Kind == workshop.KeepFill || a.Kind == workshop.DiscardFill {
+				i.Fills = append(i.Fills, WorkshopFillChoice{a.Kind, s.byTarget[workshopPart(a.PartID)].Name})
+			}
+		}
+		if effects.Service != nil && effects.Service.Task != nil {
+			t := effects.Service.Task
+			i.Intervals = append(i.Intervals, WorkshopContinuedInterval{t.Key, t.Name, t.Conditions, t.WarningPercent})
 		}
 	}
+	return nil
+}
+
+func recordedSpot(p workshop.Projection, holder workshop.Target, position string, at time.Time) WorkshopSpot {
+	spot := WorkshopSpot{Position: position}
+	if layout := p.DefinitionAt(holder, at).Template; layout != nil && catalog.IsPersonal(layout.Key) {
+		slot, _ := layout.Slot(position)
+		spot.Labels = slot.Labels
+	}
+	return spot
+}
+
+// shortened reports whether a mounting was there before and ends earlier now.
+func (i WorkshopMountImpact) shortened(m WorkshopMountUse) bool {
+	return !m.End.IsZero() && slices.ContainsFunc(i.Before.Effective, func(old WorkshopMountUse) bool {
+		return old.PartID == m.PartID && old.GearID == m.GearID && old.Start.Equal(m.Start)
+	})
+}
+
+// reviewUses binds the approval to the equipment an assembly is on, also for
+// the parts it carries. Rides on it can come later without a new review.
+func (s *workshopSnapshot) reviewUses(impact WorkshopMountImpact, p workshop.Projection, created map[workshop.Target]string) []WorkshopNewUse {
+	var out []WorkshopNewUse
+	for _, m := range impact.After.Effective {
+		if impact.shortened(m) || m.End.IsZero() && slices.ContainsFunc(impact.After.Direct, func(d workshop.DirectSpan) bool {
+			return d.PartID == m.PartID && d.GearID == m.GearID && d.Start.Equal(m.Start) && d.End.IsZero()
+		}) {
+			continue
+		}
+		part, gear := workshopPart(m.PartID), workshopGear(m.GearID)
+		out = append(out, WorkshopNewUse{
+			PartID: cmp.Or(created[part], part.ID), Part: s.byTarget[part].Name,
+			GearID: cmp.Or(created[gear], gear.ID), Gear: s.byTarget[gear].Name,
+			WorkshopSpot: recordedSpot(p, gear, m.Position, m.Start), Since: m.Start, Until: m.End,
+		})
+	}
 	return out
+}
+
+// Records without an exact position cannot prove that another part is not
+// at the place of a new one, or of a part it brings along. Include all such
+// neighbours in the approval, also parts created by this request.
+func (s *workshopSnapshot) unplacedNeighbours(r catalog.Registry, p workshop.Projection, span workshop.DirectSpan, after []WorkshopMountUse, created map[workshop.Target]string) []WorkshopDetail {
+	var ids []string
+	add := func(d workshop.DirectSpan) {
+		for _, id := range placeRivals(r, p, d) {
+			if !slices.Contains(ids, id) && !broughtBy(p, id, span.PartID) {
+				ids = append(ids, id)
+			}
+		}
+	}
+	add(span)
+	for _, m := range after {
+		if m.PartID == span.PartID || !m.End.IsZero() || !broughtBy(p, m.PartID, span.PartID) {
+			continue
+		}
+		if member, ok := p.PartMount(m.PartID); ok {
+			member.Start = m.Start
+			add(member)
+		}
+	}
+	var out []WorkshopDetail
+	for _, id := range ids {
+		t := workshopPart(id)
+		out = append(out, WorkshopDetail{ID: cmp.Or(created[t], id), Name: s.byTarget[t].Name})
+	}
+	return out
+}
+
+// broughtBy reports whether a part is the assembly or sits in it today.
+func broughtBy(p workshop.Projection, part, assembly string) bool {
+	for part != "" && part != assembly {
+		up, _ := p.PartMount(part)
+		part = up.ParentID
+	}
+	return part == assembly
+}
+
+// placeRivals lists the parts that are or may be where a mounted part is, by
+// the same rule as the list of places.
+func placeRivals(r catalog.Registry, p workshop.Projection, span workshop.DirectSpan) []string {
+	place := p.PlaceOf(r, span)
+	if place.Several {
+		return nil
+	}
+	var ids []string
+	for _, o := range p.PlaceOccupants(r, place, p.DefinitionAt(workshopPart(span.PartID), span.Start), span.Start) {
+		ids = append(ids, o.PartID)
+	}
+	return ids
 }
 
 func (s *workshopSnapshot) reviewChange(op workshop.Operation, preview WorkshopPreview, p workshop.Projection, ref string, today bool) (WorkshopDecisionChange, bool, error) {
@@ -226,6 +374,12 @@ func (s *workshopSnapshot) reviewWork(change WorkshopDecisionChange, data json.R
 		}
 		return change, single, nil
 	}
+	if change.Kind == "service" && effects.Service != nil && effects.Service.Task != nil {
+		// The limits are part of what the user approves.
+		task := effects.Service.Task
+		change.Related = []WorkshopDetail{{Name: task.Name}}
+		change.After = map[string]any{"conditions": task.Conditions, "warningPercent": task.WarningPercent}
+	}
 	return change, false, nil
 }
 
@@ -253,36 +407,86 @@ func (s *workshopSnapshot) directInstallation(after WorkshopMountChanges, target
 	return true
 }
 
-func (s *workshopSnapshot) reviewRemovals(impact WorkshopMountImpact, submitted time.Time) []WorkshopRemoval {
+func (s *workshopSnapshot) reviewRemovals(impact WorkshopMountImpact, p workshop.Projection, submitted time.Time) ([]WorkshopRemoval, error) {
+	recorded := s.selection(workshopUsage{}, nil)
+	recorded.indexMounts()
+	starts, err := recorded.mountStarts()
+	if err != nil {
+		return nil, err
+	}
 	var out []WorkshopRemoval
+	counted := map[string]bool{}
 	for _, span := range impact.Before.Direct {
+		until := submitted.UTC()
+		for _, closed := range impact.After.Direct {
+			if closed.PartID == span.PartID && closed.Start.Equal(span.Start) && !closed.End.IsZero() {
+				until = closed.End
+			}
+		}
 		out = append(out, WorkshopRemoval{PartID: span.PartID, Part: s.byTarget[workshopPart(span.PartID)].Name,
 			GearID: span.GearID, Gear: s.byTarget[workshopGear(span.GearID)].Name, ParentID: span.ParentID, Parent: s.byTarget[workshopPart(span.ParentID)].Name,
-			Position: span.Slot, Since: span.MountedSince(), Until: submitted.UTC()})
+			WorkshopSpot: recordedSpot(p, directParent(span), span.Slot, span.Start), Since: span.MountedSince(), Until: until,
+			SinceUnknown: starts.unknown(span.PartID, span.MountedSince(), directParent(span), span.Slot),
+			State:        p.Lifecycle.At(workshopPart(span.PartID), until).State})
 	}
 	// The new, closed spans carry usage up to the removal. The original
 	// open spans would include rides after submission and invalidate approval.
 	for _, m := range impact.After.Effective {
-		if m.End.IsZero() {
+		if !impact.shortened(m) {
 			continue
 		}
-		use := WorkshopRemoval{PartID: m.PartID, Part: s.byTarget[workshopPart(m.PartID)].Name, GearID: m.GearID, Gear: s.byTarget[workshopGear(m.GearID)].Name,
-			Position: m.Position, Since: m.Start, Until: m.End, Activities: m.Activities, DistanceM: m.DistanceM, MovingTimeS: m.MovingTimeS}
-		joined := false
-		for i, r := range out {
-			if r.PartID == m.PartID {
-				use.ParentID, use.Parent = r.ParentID, r.Parent
-				out[i] = use
-				joined = true
-				break
-			}
-		}
-		if !joined {
-			use.Carried = true
+		gear := workshopGear(m.GearID)
+		use := WorkshopRemoval{PartID: m.PartID, Part: s.byTarget[workshopPart(m.PartID)].Name, GearID: m.GearID, Gear: s.byTarget[gear].Name,
+			WorkshopSpot: recordedSpot(p, gear, m.Position, m.Start), Since: m.Start, Until: m.End, Activities: m.Activities, DistanceM: m.DistanceM, MovingTimeS: m.MovingTimeS,
+			SinceUnknown: starts.unknown(m.PartID, m.Start, gear, m.Position)}
+		use.AtLeast = m.Totals.atLeast()
+		i := slices.IndexFunc(out, func(r WorkshopRemoval) bool { return r.PartID == m.PartID })
+		if use.Carried = i < 0; use.Carried {
 			out = append(out, use)
+			continue
+		}
+		use.ParentID, use.Parent, use.State = out[i].ParentID, out[i].Parent, out[i].State
+		out[i] = use
+		counted[m.PartID] = true
+	}
+	return out, s.countStored(out, counted, p)
+}
+
+// countStored adds the usage of parts taken off a stored assembly. It ended
+// before the removal, so the impact does not contain it.
+func (s *workshopSnapshot) countStored(removals []WorkshopRemoval, counted map[string]bool, p workshop.Projection) error {
+	var usage *workshopUsage
+	for i := range removals {
+		r := &removals[i]
+		if r.Carried || counted[r.PartID] || !r.Since.Before(r.Until) {
+			continue
+		}
+		if usage == nil {
+			all, err := s.usage(p)
+			if err != nil {
+				return err
+			}
+			usage = &all
+		}
+		part := workshopPart(r.PartID)
+		c, err := usage.index.Counters(workshop.CounterQuery{Target: part, Mode: workshop.Period, Start: r.Since, End: r.Until, Openings: p.Openings[part]})
+		if err != nil {
+			return err
+		}
+		r.Activities, r.DistanceM, r.MovingTimeS = c[workshop.Uses].Value, c[workshop.DistanceM].Value, c[workshop.MovingTimeS].Value
+		r.AtLeast = WorkshopTotals(c).atLeast()
+	}
+	return nil
+}
+
+// atLeast reports whether the activities prove the shown usage only in part.
+func (t WorkshopTotals) atLeast() bool {
+	for _, metric := range []workshop.Metric{workshop.Uses, workshop.DistanceM, workshop.MovingTimeS} {
+		if t[metric].Certainty == workshop.CertaintyMinimum {
+			return true
 		}
 	}
-	return out
+	return false
 }
 
 func changedIdentityFields(old, next workshop.IdentityInput) (map[string]json.RawMessage, map[string]json.RawMessage) {

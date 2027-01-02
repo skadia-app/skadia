@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
-import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { type UnitFormatters, useUnitFormatters } from '@/lib/useUnitFormatters'
 import { formatWorkshopPreview } from './workshopPreview'
 import { renderWriteSummary } from './writeSummary'
 import { formatPlannedRoutePreview } from './plannedRoutePreview'
@@ -24,13 +24,13 @@ export interface ConfirmText {
 // Localized summary and preview text of a confirmation card.
 export function useConfirmText(request: ConfirmSubject): ConfirmText {
   const { t, i18n } = useTranslation()
-  const { formatDistance } = useUnitFormatters()
+  const units = useUnitFormatters()
   const locale = i18n.language || 'de'
   const summary = useMemo(() => formatConfirmSummary(request, t, i18n), [request, t, i18n])
   const rulePreview = isRecord(request.preview) && request.preview.kind === 'automation_rule' ? request.preview : null
   const previewText = useMemo(
-    () => (rulePreview ? '' : formatPreview(request.preview, t, formatDistance, locale)),
-    [formatDistance, locale, request.preview, rulePreview, t],
+    () => (rulePreview ? '' : formatPreview(request.preview, t, units, locale)),
+    [units, locale, request.preview, rulePreview, t],
   )
   return { summary, previewText, rulePreview }
 }
@@ -171,12 +171,8 @@ function formatExternalReadPreview(preview: Record<string, unknown>, t: TFunctio
   return lines.join('\n')
 }
 
-function formatPreview(
-  preview: unknown,
-  t: TFunction,
-  formatDistance: (meters: number | null | undefined) => string,
-  locale: string,
-): string {
+function formatPreview(preview: unknown, t: TFunction, units: UnitFormatters, locale: string): string {
+  const { formatDistance } = units
   if (preview == null) return ''
   if (typeof preview === 'string') return preview
   if (isRecord(preview)) {
@@ -185,7 +181,7 @@ function formatPreview(
 
     const lines: string[] = []
     const kind = textValue(preview.kind)
-    if (kind === 'workshop') return formatWorkshopPreview(preview, t, formatDistance, locale)
+    if (kind === 'workshop') return formatWorkshopPreview(preview, t, units, locale)
     if (kind === 'routing_profile_variant') return formatRoutingVariantPreview(preview, t, locale)
     if (kind === 'planned_route') return formatPlannedRoutePreview(preview, t, formatDistance, locale)
     if (kind === 'external_read') {

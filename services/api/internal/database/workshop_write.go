@@ -749,14 +749,14 @@ func settledLegacySlot(p workshop.Projection, issue workshop.AssemblyIssue) bool
 	if !open || issue.Blocking || p.Legacy == nil {
 		return false
 	}
-	i := slices.IndexFunc(p.Legacy.Baseline, func(c workshop.Change) bool { return c.ID == issue.ChangeID })
-	if i < 0 {
-		return false
-	}
-	at := p.Legacy.Baseline[i].At
-	for _, d := range p.Timeline.Direct {
-		if d.PartID == issue.PartID && directParent(d) == issue.Parent && d.Window().Contains(at) {
-			return !d.End.IsZero()
+	for _, c := range p.Legacy.Baseline {
+		if c.ID != issue.ChangeID {
+			continue
+		}
+		for _, d := range p.Timeline.Direct {
+			if d.PartID == issue.PartID && directParent(d) == issue.Parent && d.Window().Contains(c.At) {
+				return !d.End.IsZero()
+			}
 		}
 	}
 	return false

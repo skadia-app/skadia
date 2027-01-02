@@ -81,7 +81,8 @@
         "query_gear_maintenance",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "write_tools": [
         "add_gear_component",

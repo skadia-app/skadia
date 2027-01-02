@@ -1,0 +1,19 @@
+{
+  "parts": [
+    { "name": "the same type", "old": "bike.chain", "new": "bike.chain", "takesOver": true },
+    { "name": "a kind of the old type", "old": "bike.tire", "new": "bike.front_tire", "takesOver": true },
+    { "name": "the general type", "old": "bike.front_tire", "new": "bike.tire", "takesOver": true },
+    { "name": "another type", "old": "bike.chain", "new": "bike.belt", "takesOver": false },
+    { "name": "counters without use", "old": "bike.chain", "new": "bike.chain", "lifetime": { "distance_m": 0 }, "takesOver": true },
+    { "name": "a used part", "old": "bike.chain", "new": "bike.chain", "lifetime": { "distance_m": 0, "moving_time_s": 1 }, "takesOver": false },
+    { "name": "a part with its own task", "old": "bike.chain", "new": "bike.chain", "tasks": 1, "takesOver": false },
+    { "name": "a part with its own measurements", "old": "bike.chain", "new": "bike.chain", "series": 1, "takesOver": false }
+  ],
+  "tasks": [
+    { "name": "distance", "task": { "conditions": [{ "metric": "distance_m", "limit": 300000 }] }, "recurring": true },
+    { "name": "once", "task": { "oneOff": true, "conditions": [{ "metric": "distance_m", "limit": 300000 }] }, "recurring": false },
+    { "name": "due on a day", "task": { "date": "2026-05-01", "conditions": [{ "metric": "distance_m", "limit": 300000 }] }, "recurring": false },
+    { "name": "no limit", "task": { "conditions": [] }, "recurring": false },
+    { "name": "unusable", "task": { "invalidDefinition": true, "conditions": [{ "metric": "distance_m", "limit": 300000 }] }, "recurring": false }
+  ]
+}

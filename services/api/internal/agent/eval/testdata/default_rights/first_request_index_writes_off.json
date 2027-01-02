@@ -84,6 +84,7 @@
     "- workshop_costs: Read workshop costs by currency and bookings with receipt IDs.",
     "- workshop_mounts: Read past and current mounting positions and usage, newest first.",
     "- workshop_parts: Find workshop parts, stock, current mounts and usage.",
+    "- workshop_places: Find the places a part can take on a bike and on the assemblies mounted there.",
     "",
     "### documents_photos: Search extracted document text and photo content when the user has enabled those data surfaces.",
     "- search_documents: Search user-owned gear documents by extracted OCR text, markdown, structured fields…",

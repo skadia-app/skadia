@@ -1,6 +1,7 @@
 package database
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -25,7 +26,7 @@ func TestWorkshopDecisionMounts(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := workshopSnapshot{zone: "Europe/Paris"}
 			at := today.Add(-tc.age)
-			preview := WorkshopPreview{Operations: []workshop.Operation{{Kind: "move", At: at, Target: part}}}
+			preview := WorkshopPreview{Operations: []workshop.Operation{{Kind: "move", At: at, Target: part, Version: 1, Data: json.RawMessage(`{"moves":[{"partId":"wheel","gearId":"bike"}]}`)}}}
 			after := &preview.MountImpact.After
 			after.Direct = []workshop.DirectSpan{{PartID: part.ID, GearID: "bike", Start: at}}
 			after.Effective = []WorkshopMountUse{{PartID: part.ID, GearID: "bike", Start: at}}

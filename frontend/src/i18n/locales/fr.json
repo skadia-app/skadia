@@ -11019,6 +11019,7 @@
         "update_gear_component_status": "Modifier le statut du composant",
         "record_gear_service_event": "Enregistrer un événement de service",
         "create_chain_rotation": "Créer une rotation de chaînes",
+        "mount_workshop_parts": "Monter des pièces de l’atelier",
         "update_gear_default_predicates": "Modifier les règles d’attribution par défaut de l’équipement",
         "import_recordings": "Importer des enregistrements",
         "import_routes": "Importer des itinéraires",
@@ -11842,12 +11843,22 @@
         "workshop": {
           "effective": "{{name}} · Prend effet le {{time}} ({{zone}})",
           "installed": "{{part}} · Montage sur {{place}} le {{since}}",
+          "used": "{{part}} · Compte sur {{place}} à partir du {{since}}",
+          "usedUntil": "{{part}} · Compte sur {{place}} du {{since}} au {{until}}",
           "carried": "{{part}} reste sur l’ensemble · Sur {{place}} du {{since}} au {{until}}",
-          "other": "Autres pièces du même type sur ce support · {{names}}",
+          "carriedUnknown": "{{part}} reste sur l’ensemble · Sur {{place}} jusqu’au {{until}}, début inconnu",
+          "other": "Autres pièces qui pourraient se trouver à cet emplacement · {{names}}",
           "tasks": "Tâches d’entretien · {{names}}",
           "members": "Pièces de la rotation · {{names}}",
           "removed": "{{part}} · Montage sur {{place}} depuis le {{since}} · Démontage le {{until}}",
+          "removedUnknown": "{{part}} · Montage sur {{place}}, début inconnu · Démontage le {{until}}",
           "usage": "Utilisation avant le démontage · Activités {{activities}} · {{distance}} · {{time}} en mouvement",
+          "usageAtLeast": "Utilisation avant le démontage, au moins · Activités {{activities}} · {{distance}} · {{time}} en mouvement",
+          "outcome": "{{part}} · Ensuite : {{state}}",
+          "intervals": "Intervalle d’entretien repris, compté à nouveau dès le montage · {{name}} · {{rule}}",
+          "keepFill": "Conserver le liquide · {{name}}",
+          "discardFill": "Jeter le liquide · {{name}}",
+          "counts": "Les activités à partir du montage comptent pour la nouvelle pièce.",
           "unchanged": "Le résultat demandé est déjà en place. Rien ne changera."
         },
         "tagLocation": {
@@ -12051,6 +12062,11 @@
           "summary": "Créer la rotation de chaînes {{name}} pour l’équipement {{gear}} avec {{count}} composants",
           "summary_one": "Créer la rotation de chaînes {{name}} pour l’équipement {{gear}} avec {{count}} composant",
           "summary_other": "Créer la rotation de chaînes {{name}} pour l’équipement {{gear}} avec {{count}} composants"
+        },
+        "mount_workshop_parts": {
+          "summary": "Monter {{count}} pièces du stock",
+          "summary_one": "Monter {{count}} pièce du stock",
+          "summary_other": "Monter {{count}} pièces du stock"
         },
         "update_gear_default_predicates": {
           "summary": "Remplacer les conditions d’attribution par défaut de l’équipement {{gear}} ({{count}} conditions)",

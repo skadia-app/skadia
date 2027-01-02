@@ -17,11 +17,12 @@ func (c *operationCall) validateWorkshopReferences() error {
 		Parent    *string  `json:"parent_component_id"`
 		Interval  *string  `json:"interval_id"`
 		Members   []string `json:"component_ids"`
+		mountWorkshopPartsArgs
 	}
 	if json.Unmarshal(c.Args, &in) != nil {
 		return agent.ErrToolArguments
 	}
-	ids := in.Members
+	ids := append(in.Members, in.identifiers()...)
 	for _, id := range []*string{in.Gear, in.Component, in.Parent, in.Interval} {
 		if id != nil {
 			ids = append(ids, *id)
@@ -142,6 +143,9 @@ func externalWorkshopError(err error) error {
 	const history = agent.ToolInputError("The workshop cannot apply this change to the recorded history.")
 	const inactive = agent.ToolInputError("This change needs an active workshop and confirmed equipment.")
 	const invalid = agent.ToolInputError("The workshop cannot use these values. Check the input fields.")
+	if e, ok := errors.AsType[*database.WorkshopMountError](err); ok {
+		return workshopMountError(e)
+	}
 	if e, ok := errors.AsType[*database.WorkshopInvalidError](err); ok {
 		switch e.Condition {
 		case database.WorkshopInvalidTime:

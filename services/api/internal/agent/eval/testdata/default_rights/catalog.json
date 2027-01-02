@@ -460,6 +460,10 @@
     "workshop_parts": {
       "area": "gear",
       "summary": "Find workshop parts, stock, current mounts and usage."
+    },
+    "workshop_places": {
+      "area": "gear",
+      "summary": "Find the places a part can take on a bike and on the assemblies mounted there."
     }
   },
   "read_tools": [
@@ -515,7 +519,8 @@
     "search_trails_by_difficulty",
     "workshop_costs",
     "workshop_mounts",
-    "workshop_parts"
+    "workshop_parts",
+    "workshop_places"
   ],
   "preview_tools": [
     "dry_run_rule",
@@ -579,7 +584,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -601,6 +607,7 @@
         "import_recordings": "not_for_this_access",
         "import_routes": "not_for_this_access",
         "merge_tags": "disabled_by_user",
+        "mount_workshop_parts": "not_for_this_access",
         "prepare_file_upload": "not_for_this_access",
         "record_gear_service_event": "disabled_by_user",
         "record_health_metric": "disabled_by_user",
@@ -675,7 +682,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -697,6 +705,7 @@
         "import_recordings": "not_for_this_access",
         "import_routes": "not_for_this_access",
         "merge_tags": "disabled_by_user",
+        "mount_workshop_parts": "not_for_this_access",
         "prepare_file_upload": "not_for_this_access",
         "record_gear_service_event": "disabled_by_user",
         "record_health_metric": "disabled_by_user",
@@ -769,7 +778,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -791,6 +801,7 @@
         "import_recordings": "not_for_this_access",
         "import_routes": "not_for_this_access",
         "merge_tags": "disabled_by_user",
+        "mount_workshop_parts": "not_for_this_access",
         "prepare_file_upload": "not_for_this_access",
         "record_gear_service_event": "disabled_by_user",
         "record_health_metric": "disabled_by_user",
@@ -865,7 +876,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -887,6 +899,7 @@
         "import_recordings": "not_for_this_access",
         "import_routes": "not_for_this_access",
         "merge_tags": "disabled_by_user",
+        "mount_workshop_parts": "not_for_this_access",
         "prepare_file_upload": "not_for_this_access",
         "record_gear_service_event": "disabled_by_user",
         "record_health_metric": "disabled_by_user",
@@ -959,7 +972,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -981,6 +995,7 @@
         "import_recordings": "not_for_this_access",
         "import_routes": "not_for_this_access",
         "merge_tags": "disabled_by_user",
+        "mount_workshop_parts": "not_for_this_access",
         "prepare_file_upload": "not_for_this_access",
         "record_gear_service_event": "disabled_by_user",
         "record_health_metric": "disabled_by_user",
@@ -1055,7 +1070,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -1077,6 +1093,7 @@
         "import_recordings": "not_for_this_access",
         "import_routes": "not_for_this_access",
         "merge_tags": "disabled_by_user",
+        "mount_workshop_parts": "not_for_this_access",
         "prepare_file_upload": "not_for_this_access",
         "record_gear_service_event": "disabled_by_user",
         "record_health_metric": "disabled_by_user",
@@ -1149,7 +1166,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -1171,6 +1189,7 @@
         "import_recordings": "not_for_this_access",
         "import_routes": "not_for_this_access",
         "merge_tags": "disabled_by_user",
+        "mount_workshop_parts": "not_for_this_access",
         "prepare_file_upload": "not_for_this_access",
         "record_gear_service_event": "disabled_by_user",
         "record_health_metric": "disabled_by_user",
@@ -1245,7 +1264,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -1267,6 +1287,7 @@
         "import_recordings": "not_for_this_access",
         "import_routes": "not_for_this_access",
         "merge_tags": "disabled_by_user",
+        "mount_workshop_parts": "not_for_this_access",
         "prepare_file_upload": "not_for_this_access",
         "record_gear_service_event": "disabled_by_user",
         "record_health_metric": "disabled_by_user",
@@ -1367,7 +1388,8 @@
         "update_tag",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "describe_sql": "not_for_this_access",
@@ -1375,6 +1397,7 @@
         "get_import_status": "not_for_this_access",
         "import_recordings": "not_for_this_access",
         "import_routes": "not_for_this_access",
+        "mount_workshop_parts": "not_for_this_access",
         "prepare_file_upload": "not_for_this_access",
         "run_sql": "disabled_by_user"
       },
@@ -1463,7 +1486,8 @@
         "update_tag",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "describe_sql": "not_for_this_access",
@@ -1471,6 +1495,7 @@
         "get_import_status": "not_for_this_access",
         "import_recordings": "not_for_this_access",
         "import_routes": "not_for_this_access",
+        "mount_workshop_parts": "not_for_this_access",
         "prepare_file_upload": "not_for_this_access"
       },
       "disabled_writes": 0
@@ -1557,7 +1582,8 @@
         "update_tag",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "describe_sql": "not_for_this_access",
@@ -1565,6 +1591,7 @@
         "get_import_status": "not_for_this_access",
         "import_recordings": "not_for_this_access",
         "import_routes": "not_for_this_access",
+        "mount_workshop_parts": "not_for_this_access",
         "prepare_file_upload": "not_for_this_access",
         "run_sql": "disabled_by_user"
       },
@@ -1653,7 +1680,8 @@
         "update_tag",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "describe_sql": "not_for_this_access",
@@ -1661,6 +1689,7 @@
         "get_import_status": "not_for_this_access",
         "import_recordings": "not_for_this_access",
         "import_routes": "not_for_this_access",
+        "mount_workshop_parts": "not_for_this_access",
         "prepare_file_upload": "not_for_this_access"
       },
       "disabled_writes": 0
@@ -1719,7 +1748,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -1741,6 +1771,7 @@
         "import_recordings": "not_for_this_access",
         "import_routes": "not_for_this_access",
         "merge_tags": "disabled_by_user",
+        "mount_workshop_parts": "not_for_this_access",
         "prepare_file_upload": "not_for_this_access",
         "record_gear_service_event": "disabled_by_user",
         "record_health_metric": "disabled_by_user",
@@ -1815,7 +1846,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -1837,6 +1869,7 @@
         "import_recordings": "not_for_this_access",
         "import_routes": "not_for_this_access",
         "merge_tags": "disabled_by_user",
+        "mount_workshop_parts": "not_for_this_access",
         "prepare_file_upload": "not_for_this_access",
         "record_gear_service_event": "disabled_by_user",
         "record_health_metric": "disabled_by_user",
@@ -1909,7 +1942,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -1931,6 +1965,7 @@
         "import_recordings": "not_for_this_access",
         "import_routes": "not_for_this_access",
         "merge_tags": "disabled_by_user",
+        "mount_workshop_parts": "not_for_this_access",
         "prepare_file_upload": "not_for_this_access",
         "record_gear_service_event": "disabled_by_user",
         "record_health_metric": "disabled_by_user",
@@ -2005,7 +2040,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -2027,6 +2063,7 @@
         "import_recordings": "not_for_this_access",
         "import_routes": "not_for_this_access",
         "merge_tags": "disabled_by_user",
+        "mount_workshop_parts": "not_for_this_access",
         "prepare_file_upload": "not_for_this_access",
         "record_gear_service_event": "disabled_by_user",
         "record_health_metric": "disabled_by_user",
@@ -2102,7 +2139,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -2122,6 +2160,7 @@
         "import_recordings": "not_for_this_access",
         "import_routes": "not_for_this_access",
         "merge_tags": "disabled_by_user",
+        "mount_workshop_parts": "not_for_this_access",
         "prepare_file_upload": "not_for_this_access",
         "record_gear_service_event": "disabled_by_user",
         "record_health_metric": "disabled_by_user",
@@ -2198,7 +2237,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -2218,6 +2258,7 @@
         "import_recordings": "not_for_this_access",
         "import_routes": "not_for_this_access",
         "merge_tags": "disabled_by_user",
+        "mount_workshop_parts": "not_for_this_access",
         "prepare_file_upload": "not_for_this_access",
         "record_gear_service_event": "disabled_by_user",
         "record_health_metric": "disabled_by_user",
@@ -2292,7 +2333,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -2312,6 +2354,7 @@
         "import_recordings": "not_for_this_access",
         "import_routes": "not_for_this_access",
         "merge_tags": "disabled_by_user",
+        "mount_workshop_parts": "not_for_this_access",
         "prepare_file_upload": "not_for_this_access",
         "record_gear_service_event": "disabled_by_user",
         "record_health_metric": "disabled_by_user",
@@ -2388,7 +2431,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -2408,6 +2452,7 @@
         "import_recordings": "not_for_this_access",
         "import_routes": "not_for_this_access",
         "merge_tags": "disabled_by_user",
+        "mount_workshop_parts": "not_for_this_access",
         "prepare_file_upload": "not_for_this_access",
         "record_gear_service_event": "disabled_by_user",
         "record_health_metric": "disabled_by_user",

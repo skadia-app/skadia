@@ -11019,6 +11019,7 @@
         "update_gear_component_status": "Modifica stato componente",
         "record_gear_service_event": "Registra evento di service",
         "create_chain_rotation": "Crea rotazione catene",
+        "mount_workshop_parts": "Montare componenti del Workshop",
         "update_gear_default_predicates": "Modifica regole Gear predefinite",
         "import_recordings": "Importa registrazioni",
         "import_routes": "Importa percorsi",
@@ -11842,12 +11843,22 @@
         "workshop": {
           "effective": "{{name}} · In vigore dal {{time}} ({{zone}})",
           "installed": "{{part}} · Montaggio su {{place}} dal {{since}}",
+          "used": "{{part}} · Conta su {{place}} dal {{since}}",
+          "usedUntil": "{{part}} · Conta su {{place}} dal {{since}} al {{until}}",
           "carried": "{{part}} rimane sul gruppo · Su {{place}} dal {{since}} al {{until}}",
-          "other": "Altri componenti dello stesso tipo su questo supporto · {{names}}",
+          "carriedUnknown": "{{part}} rimane sul gruppo · Su {{place}} fino al {{until}}, inizio non noto",
+          "other": "Altri componenti che potrebbero trovarsi in questa posizione · {{names}}",
           "tasks": "Interventi di manutenzione · {{names}}",
           "members": "Componenti della rotazione · {{names}}",
           "removed": "{{part}} · Montaggio su {{place}} dal {{since}} · Smontaggio il {{until}}",
+          "removedUnknown": "{{part}} · Montaggio su {{place}}, inizio non noto · Smontaggio il {{until}}",
           "usage": "Utilizzo fino allo smontaggio · Attività {{activities}} · {{distance}} · {{time}} in movimento",
+          "usageAtLeast": "Utilizzo fino allo smontaggio, almeno · Attività {{activities}} · {{distance}} · {{time}} in movimento",
+          "outcome": "{{part}} · In seguito: {{state}}",
+          "intervals": "Intervallo di manutenzione ripreso, contato da capo dal montaggio · {{name}} · {{rule}}",
+          "keepFill": "Mantieni il liquido · {{name}}",
+          "discardFill": "Smaltisci il liquido · {{name}}",
+          "counts": "Le attività dal montaggio in poi contano per il nuovo componente.",
           "unchanged": "Lo stato richiesto è già stato raggiunto. Non cambierà nulla."
         },
         "tagLocation": {
@@ -12051,6 +12062,11 @@
           "summary": "Crea la rotazione catene {{name}} per il Gear {{gear}} con {{count}} componenti",
           "summary_one": "Crea la rotazione catene {{name}} per il Gear {{gear}} con {{count}} componente",
           "summary_other": "Crea la rotazione catene {{name}} per il Gear {{gear}} con {{count}} componenti"
+        },
+        "mount_workshop_parts": {
+          "summary": "Monta {{count}} componenti dal magazzino",
+          "summary_one": "Monta {{count}} componente dal magazzino",
+          "summary_other": "Monta {{count}} componenti dal magazzino"
         },
         "update_gear_default_predicates": {
           "summary": "Sostituisci le condizioni predefinite del Gear {{gear}} ({{count}} condizioni)",
