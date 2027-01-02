@@ -112,9 +112,10 @@ type Tool struct {
 	// a route. Calls from outside run one at a time in each process.
 	RunsAlone bool
 	// Timeout bounds read-tool execution in the agent runtime.
-	Timeout      time.Duration
-	ExternalRead *ExternalReadRequirement
-	IsUserOwned  bool
+	Timeout       time.Duration
+	ExternalRead  *ExternalReadRequirement
+	ExternalWrite ExternalWritePolicy
+	IsUserOwned   bool
 
 	// Group sorts the tool into the directory. Required.
 	Group ToolGroup
@@ -170,6 +171,8 @@ type WriteSummary struct {
 type openPendingCheck func(context.Context) (check func(context.Context) error, done func(), err error)
 
 type PreparedWrite struct {
+	// Additional scopes used by the final change, including data loaded during preparation.
+	ExternalScopes []agent.ReadScope
 	// checkPending checks current state before a new or pending confirmation.
 	// Completed calls replay the result bound to their normalized arguments.
 	checkPending openPendingCheck

@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/dataimport"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
@@ -122,7 +123,16 @@ func buildExportQuery(cols []columnInfo, table, where string) (string, []columnI
 		}
 	}
 
-	query := fmt.Sprintf("SELECT %s FROM %s", strings.Join(selects, ", "), pgx.Identifier{table}.Sanitize())
+	source := pgx.Identifier{table}.Sanitize()
+	if table == "agent_operations" {
+		source = "(SELECT o.*, a.tool_name, a.requested_at, a.completed_at, " +
+			database.AgentOperationStateSQL + " AS state" + database.AgentOperationFromSQL + ") history"
+		for _, name := range []string{"tool_name", "requested_at", "completed_at", "state"} {
+			selects = append(selects, name)
+			activeCols = append(activeCols, columnInfo{Name: name})
+		}
+	}
+	query := fmt.Sprintf("SELECT %s FROM %s", strings.Join(selects, ", "), source)
 	if where != "" {
 		query += " WHERE " + where
 	}

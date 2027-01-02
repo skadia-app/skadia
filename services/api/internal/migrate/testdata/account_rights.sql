@@ -139,6 +139,11 @@ BEGIN
             key_name:=CASE WHEN t.rel IN ('server_settings','system_flags') THEN 'key'
                 WHEN t.rel='auth_audit_log' OR t.id='ml' THEN 'user_id' ELSE 'id' END;
             key_value:=CASE WHEN key_name='id' THEN pg_temp.key_for(t.rel,idx)::text ELSE attrs->>key_name END;
+            IF t.rel='agent_operations' THEN
+                attrs:=attrs||jsonb_build_object('expires_at',statement_timestamp()+CASE WHEN idx=1 THEN interval '-1 day' ELSE interval '1 day' END);
+                key_name:='audit_id';
+                key_value:=pg_temp.reference_key('agent_audit_log',idx);
+            END IF;
             stmt:=pg_temp.example(t.tab,idx,attrs);
             IF t.id='ml' AND t.rights LIKE '%INSERT%' THEN
                 PERFORM pg_temp.check_rows(t.dbrole,CASE t.rel

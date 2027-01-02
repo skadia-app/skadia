@@ -127,6 +127,7 @@ func CreateGearTool() *Tool {
 		Description:          "Create a new top-level gear item such as a bike, shoes, watch, or sensor after user confirmation. Do not use for components such as chains, tires, cassettes, brake pads, forks, or shocks; attach those as components. Gear without applicable_sport_predicates is not picked by default for new activities.",
 		InputSchema:          createGearInputSchema,
 		Permission:           PermissionWriteSafe,
+		ExternalWrite:        ExternalWritePolicy{Unavailable: "workshop entries commit separately"},
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
@@ -147,6 +148,7 @@ func UpdateGearMetadataTool() *Tool {
 		Description:          "Update safe metadata fields on an existing gear item after user confirmation.",
 		InputSchema:          updateGearMetadataInputSchema,
 		Permission:           PermissionWriteSafe,
+		ExternalWrite:        ExternalWritePolicy{Unavailable: "workshop entries commit separately"},
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
@@ -167,6 +169,7 @@ func RetireGearTool() *Tool {
 		Description:          "Retire a whole gear item such as a bike or shoe, not a component, after user confirmation.",
 		InputSchema:          retireGearInputSchema,
 		Permission:           PermissionWriteSafe,
+		ExternalWrite:        ExternalWritePolicy{Unavailable: "workshop entries commit separately"},
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
@@ -186,6 +189,7 @@ func SetActivityGearTool() *Tool {
 		Description:          "Assign an owned gear item as the primary gear of an owned activity after user confirmation, replacing any previous primary gear.",
 		InputSchema:          setActivityGearInputSchema,
 		Permission:           PermissionWriteSafe,
+		ExternalWrite:        ExternalWritePolicy{Unavailable: "external accesses have no write grants"},
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
@@ -692,6 +696,14 @@ func ownedActivityName(ctx context.Context, deps *Deps, activityID, userID strin
 	a, err := deps.DB.GetActivity(ctx, activityID)
 	if err != nil {
 		return "", err
+	}
+	return activitySummaryName(a, userID, params)
+}
+
+func activitySummaryName(a *model.Activity, userID string, params map[string]any) (string, error) {
+	// The activity can disappear between checking ownership and loading it.
+	if a == nil || a.UserID != database.CanonicalUUID(userID) {
+		return "", agent.ErrToolForbidden
 	}
 	name := ""
 	if a.DisplayTitle != nil {

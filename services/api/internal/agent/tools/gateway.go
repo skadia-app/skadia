@@ -241,9 +241,16 @@ func (e *ExecutionEnvelope) authorizeArgs(ctx context.Context, req ToolExecution
 // recheckRights asks once more for the stored rights of an authorized write,
 // after its last wait. It reads them over the connection the write holds:
 // waiting for another one of the same pool could block forever.
-func (e *ExecutionEnvelope) recheckRights(ctx context.Context, tx pgx.Tx, tool *Tool, userID string, access agent.AccessRef, args json.RawMessage) *agent.AccessDeniedError {
+func (e *ExecutionEnvelope) recheckRights(ctx context.Context, tx pgx.Tx, tool *Tool, userID string, access agent.AccessRef, args json.RawMessage) (agent.AccessRights, *agent.AccessDeniedError) {
 	rights, _ := e.Deps.Access.Rights(agent.ReadAccessIn(ctx, tx), userID, access)
-	return e.Registry.checkRights(tool, decision{args: args, rights: rights})
+	return rights, e.Registry.checkRights(tool, decision{args: args, access: access, rights: rights})
+}
+
+// A decision uses the access of the stored request, never one supplied
+// alongside the account holder's approval.
+func storedOperationRequest(user string, o database.AgentOperation) OperationRequest {
+	return OperationRequest{UserID: user, Access: agent.ExternalAccess(o.AccessID),
+		RequestID: o.RequestID, ToolName: o.ToolName, Args: o.Request}
 }
 
 // Authorize reports whether a call is allowed now, without running it.

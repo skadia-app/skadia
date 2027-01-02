@@ -284,3 +284,18 @@ func TestBuildExportQueryActivityTimer(t *testing.T) {
 		t.Fatalf("missing source timer: %s", query)
 	}
 }
+
+func TestOperationExport(t *testing.T) {
+	columns := []columnInfo{}
+	for _, name := range []string{"access_name", "summary", "summary_params", "request_id", "request", "preview", "preview_hash", "has_request", "fingerprint"} {
+		columns = append(columns, columnInfo{Name: name})
+	}
+	_, active := buildExportQuery(columns, "agent_operations", "user_id = $1")
+	var names []string
+	for _, c := range active {
+		names = append(names, c.Name)
+	}
+	if !slices.Equal(names, []string{"access_name", "summary", "summary_params", "request_id", "tool_name", "requested_at", "completed_at", "state"}) {
+		t.Fatal(names)
+	}
+}

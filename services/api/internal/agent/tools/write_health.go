@@ -70,6 +70,7 @@ func RecordHealthMetricTool() *Tool {
 		Description:          "Record one health measurement. For sleep_hours use date_iso and total_minutes, optionally deep_minutes and rem_minutes (whole minutes); a night that is not stored yet also needs sleep_start_iso and sleep_end_iso, so ask the user for these times. There is one sleep per day, so a nap cannot be added. For weight_kg use date_iso and kg rounded to grams, optionally body_fat_pct (0–100%). For hrv_rmssd use recorded_at_iso with time zone and value_ms in milliseconds. Use override only on an explicit request to replace a value.",
 		InputSchema:          recordHealthMetricInputSchema,
 		Permission:           PermissionWriteSafe,
+		ExternalWrite:        ExternalWritePolicy{Unavailable: "external accesses have no write grants"},
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,

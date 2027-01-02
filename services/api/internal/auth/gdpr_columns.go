@@ -60,6 +60,7 @@ var ExportDenyColumns = map[string][]string{
 	"automation_rules":       {"gear_delivery_digest", "version"},
 	"agent_audit_log":        {"args", "result_detail"},
 	"agent_confirmations":    {"args", "metadata"},
+	"agent_operations":       {"request", "preview", "preview_hash", "has_request", "fingerprint"},
 	"agent_route_references": {"id", "payload"},
 	"object_access_grants":   {"link_token_hash"},
 	"user_api_keys":          {"key_hash"},

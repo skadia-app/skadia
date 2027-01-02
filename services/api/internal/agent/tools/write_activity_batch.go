@@ -67,6 +67,7 @@ func BulkTagActivitiesTool() *Tool {
 		Description:          "Add or remove a tag on a previewed selection.",
 		InputSchema:          bulkTagActivitiesInputSchema,
 		Permission:           PermissionWriteSafe,
+		ExternalWrite:        ExternalWritePolicy{Unavailable: "requires a short-lived chat reference"},
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,

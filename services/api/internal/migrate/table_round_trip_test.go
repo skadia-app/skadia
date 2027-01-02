@@ -17,12 +17,8 @@ func TestMigration_GeoNotices_RoundTrip(t *testing.T) {
 	checkTableRoundTrip(t, []string{"geo_notices"}, "geo_notices", "geo_notice_areas", "geo_notice_ways", "geo_notice_sources")
 }
 
-// checkTableRoundTrip checks a migration that creates tables, followed by those
-// that change them later: going back removes the tables with their entries in
-// the access register, and going forward again restores the same rights.
-func checkTableRoundTrip(t *testing.T, migrations []string, tables ...string) {
+func migrationScripts(t *testing.T, migrations ...string) map[string]string {
 	t.Helper()
-	ctx := t.Context()
 	files := map[string]string{}
 	for _, migration := range migrations {
 		for _, way := range []string{"up", "down"} {
@@ -41,6 +37,16 @@ func checkTableRoundTrip(t *testing.T, migrations []string, tables ...string) {
 			}
 		}
 	}
+	return files
+}
+
+// checkTableRoundTrip checks a migration that creates tables, followed by those
+// that change them later: going back removes the tables with their entries in
+// the access register, and going forward again restores the same rights.
+func checkTableRoundTrip(t *testing.T, migrations []string, tables ...string) {
+	t.Helper()
+	ctx := t.Context()
+	files := migrationScripts(t, migrations...)
 	shared, err := accesssql.SharedAccountRules()
 	if err != nil {
 		t.Fatal(err)
@@ -81,4 +87,8 @@ func checkTableRoundTrip(t *testing.T, migrations []string, tables ...string) {
 	if rights, _, entries, issues := state(); rights != before || entries != listed || issues != 0 {
 		t.Errorf("after going forward again: %d entries, %d issues, rights\n%s\nwant\n%s", entries, issues, rights, before)
 	}
+}
+
+func TestMigration_AgentOperations_RoundTrip(t *testing.T) {
+	checkTableRoundTrip(t, []string{"agent_operations"}, "agent_operations")
 }

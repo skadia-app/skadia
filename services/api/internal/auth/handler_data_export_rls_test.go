@@ -22,8 +22,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
@@ -1136,6 +1138,7 @@ func openNonSuperuserExportPool(t *testing.T, ctx context.Context, adminPool *pg
 		fmt.Sprintf(`GRANT CONNECT ON DATABASE %s TO %s`, dbIdent, ident),
 		fmt.Sprintf(`GRANT USAGE ON SCHEMA public TO %s`, ident),
 		fmt.Sprintf(`GRANT SELECT ON TABLE %s TO %s`, strings.Join(readTables, ", "), ident),
+		fmt.Sprintf(`GRANT SELECT (id,user_id,tool_name,requested_at,completed_at,result_status) ON public.agent_audit_log TO %s`, ident),
 		fmt.Sprintf(`GRANT SELECT, UPDATE ON TABLE public.background_jobs, public.gdpr_artifact_reservations TO %s`, ident),
 		fmt.Sprintf(`GRANT INSERT ON TABLE public.notifications TO %s`, ident),
 		fmt.Sprintf(`GRANT EXECUTE ON FUNCTION pg_catalog.set_config(text, text, boolean) TO %s`, ident),
@@ -1451,3 +1454,63 @@ func (s *rlsTestExportShadowFS) GetCompanionAt(context.Context, string) ([]byte,
 	return nil, shadowfs.ErrNotFound
 }
 func (s *rlsTestExportShadowFS) DeleteCompanionAt(context.Context, string) error { return nil }
+
+func TestOperationExportArchive(t *testing.T) {
+	setup := testdb.Open(t)
+	user := createGDPRExportRLSTestUser(t, setup)
+	t.Cleanup(func() { _, _ = setup.Exec(context.Background(), "DELETE FROM users WHERE id=$1", user) })
+	ctx := dbaccount.As(t.Context(), user)
+	_, err := setup.Exec(ctx, `WITH access AS (
+ INSERT INTO agent_accesses(user_id,kind,name,read_scopes) VALUES ($1,'external','Sample','[]') RETURNING id
+ ), slots AS (
+ INSERT INTO agent_audit_log(user_id,session_id,tool_call_id,tool_name,args,result_status,completed_at)
+ SELECT $1,id,status,'sample','{}',status,CASE WHEN status='executed' THEN now() END
+ FROM access CROSS JOIN unnest(ARRAY['pending','executed']) status RETURNING id,session_id,result_status
+ )
+ INSERT INTO agent_operations(audit_id,user_id,access_id,access_name,request_id,fingerprint,read_scopes,needs_approval,summary,expires_at,request,preview,preview_hash)
+ SELECT id,$1,session_id,'Sample',result_status,'hash','{}',true,'Example',now()+interval '1 day',
+ CASE WHEN result_status='pending' THEN 'private'::bytea END,
+ CASE WHEN result_status='pending' THEN '{}'::jsonb END,
+ CASE WHEN result_status='pending' THEN 'secret' END FROM slots`, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, accounts := strict.Open(t)
+	db := &database.DB{Pool: pool, Accounts: accounts}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	const path = "data/agent_operations.json"
+	err = db.WithUserTx(ctx, user, func(tx pgx.Tx) error {
+		cols, err := introspectColumns(ctx, tx, "agent_operations")
+		if err != nil {
+			return err
+		}
+		_, err = exportTable(ctx, zw, tx, path, "agent_operations", "user_id = $1", cols, user)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []map[string]any
+	readJSONFromZip(t, zr, path, &rows)
+	if len(rows) != 2 {
+		t.Fatal(len(rows))
+	}
+	for _, row := range rows {
+		if row["state"] != row["request_id"] || row["tool_name"] != "sample" || row["requested_at"] == nil || (row["completed_at"] != nil) != (row["state"] == "executed") {
+			t.Error("incomplete change history")
+		}
+		for _, name := range []string{"request", "preview", "preview_hash", "fingerprint", "has_request", "result_detail", "args"} {
+			if _, ok := row[name]; ok {
+				t.Errorf("unexpected field %s", name)
+			}
+		}
+	}
+}

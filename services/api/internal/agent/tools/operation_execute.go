@@ -1,0 +1,193 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+)
+
+// Never queue for admission with a connection checked out. If a separate
+// reader is needed, acquire it before the account transaction.
+func (e *ExecutionEnvelope) changeOperation(ctx context.Context, c operationCall) (database.AgentOperation, error) {
+	releaseSlot, err := admitAction(ctx)
+	if err != nil {
+		return database.AgentOperation{}, err
+	}
+	defer releaseSlot()
+	var check func(context.Context) error
+	if c.prepareErr == nil && c.payload != nil && c.payload.checkPending != nil {
+		var release func()
+		check, release, c.prepareErr = c.payload.checkPending(dbaccount.AsReadOnly(ctx))
+		if release != nil {
+			defer release()
+		}
+	}
+	var prior completedWrite
+	for attempt := 0; attempt <= actionCompletionAttempts; attempt++ {
+		// After the last attempt only inspect the locked slot. A caller that
+		// disconnected may still have a committed change and follow-up work.
+		probe := attempt == actionCompletionAttempts || ctx.Err() != nil
+		row, done, err := e.operationAttempt(ctx, c, check, probe)
+		if done.err != nil {
+			prior = done
+			continue
+		}
+		if attempt > 0 {
+			if err != nil && row.ID == 0 {
+				return database.AgentOperation{}, ErrOperationUnknown
+			}
+			e.startUnreported(ctx, prior)
+		}
+		if err != nil {
+			return database.AgentOperation{}, err
+		}
+		if err = done.saved.start(e.Deps.DB.Accounts, e.launchSaved); err != nil {
+			return database.AgentOperation{}, ErrOperationUnknown
+		}
+		return row, nil
+	}
+	return database.AgentOperation{}, ErrOperationUnknown
+}
+
+// resolve checks the slot on the first lookup and again under lock before
+// any preparation error. Another process may have completed the call or
+// refreshed its preview.
+func (c *operationCall) resolve(rows []database.AgentOperation) (database.AgentOperation, bool, error) {
+	if len(rows) == 0 {
+		if c.id != 0 {
+			return database.AgentOperation{}, false, ErrOperationNotFound
+		}
+		return database.AgentOperation{}, false, nil
+	}
+	old := rows[0]
+	if c.id == 0 {
+		if !c.matches(old) {
+			return database.AgentOperation{}, false, ErrOperationConflict
+		}
+		return old, true, nil
+	}
+	if old.ID != c.id {
+		return database.AgentOperation{}, false, ErrOperationNotFound
+	}
+	return old, old.State != "pending" || !c.decline && old.PreviewHash != c.seen, nil
+}
+
+func (e *ExecutionEnvelope) operationAttempt(ctx context.Context, c operationCall, check func(context.Context) error, probe bool) (database.AgentOperation, completedWrite, error) {
+	if probe {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), actionCompletionTimeout)
+		defer cancel()
+	}
+	var empty database.AgentOperation
+	var done completedWrite
+	db := e.Deps.DB
+	f := c.filter()
+	tx, err := db.BeginAuditSlot(ctx, c.UserID, f.AccessID, f.CallID, true)
+	if err != nil {
+		return empty, done, err
+	}
+	defer tx.Rollback(context.WithoutCancel(ctx))
+	rows, err := database.AgentOperationsTx(ctx, tx, c.UserID, f)
+	if err != nil {
+		return empty, done, err
+	}
+	old, settled, err := c.resolve(rows)
+	if settled || err != nil {
+		return old, done, err
+	}
+	if probe {
+		return empty, done, ErrOperationUnknown
+	}
+	if c.prepareErr != nil {
+		return empty, done, c.prepareErr
+	}
+	if c.decline {
+		old.Preview = nil
+		old.PreviewHash = ""
+		if err = db.CompletePendingAuditWithSource(ctx, tx, old.ID, "declined", agent.ConfirmSourceDeclined, nil); err != nil {
+			return empty, done, err
+		}
+		c.prepared = old
+	} else {
+		done, err = e.applyOperation(ctx, tx, &c, check)
+		if err != nil {
+			return empty, done, err
+		}
+	}
+	saved, cancel := context.WithTimeout(context.WithoutCancel(ctx), actionCompletionTimeout)
+	defer cancel()
+	if c.id == 0 {
+		err = database.SaveAgentOperationTx(saved, tx, c.UserID, c.prepared)
+	} else {
+		err = database.UpdateAgentOperationTx(saved, tx, c.UserID, c.prepared)
+	}
+	if err != nil {
+		return empty, done, err
+	}
+	rows, err = database.AgentOperationsTx(saved, tx, c.UserID, f)
+	if err != nil {
+		return empty, done, err
+	}
+	if len(rows) != 1 {
+		return empty, done, ErrOperationNotFound
+	}
+	done.commit(saved, tx)
+	return rows[0], done, nil
+}
+
+func (e *ExecutionEnvelope) applyOperation(ctx context.Context, tx pgx.Tx, c *operationCall, check func(context.Context) error) (completedWrite, error) {
+	var done completedWrite
+	db := e.Deps.DB
+	rights, denied := e.recheckRights(ctx, tx, c.tool, c.UserID, c.Access, c.Args)
+	if denied != nil {
+		return done, denied
+	}
+	if err := missingScopes(c.ToolName, c.prepared.Scopes, rights); err != nil {
+		return done, err
+	}
+	if check != nil {
+		if err := check(dbaccount.AsReadOnly(ctx)); err != nil {
+			return done, err
+		}
+	}
+	row := database.AgentAuditRow{ID: c.id, UserID: c.UserID, SessionID: c.Access.ExternalID(), ToolCallID: operationCallID(c.RequestID), ToolName: c.ToolName}
+	if c.id == 0 {
+		claimed, stored, err := db.ClaimAuditSlot(ctx, tx, row)
+		if err != nil {
+			return done, err
+		}
+		if !claimed {
+			return done, ErrOperationConflict
+		}
+		row.ID = stored.ID
+	}
+	c.prepared.ID = row.ID
+	if c.prepared.NeedsApproval && (c.id == 0 || c.prepared.PreviewHash != c.seen) {
+		return done, nil
+	}
+	if c.payload.ImmediateResult != nil {
+		done.result = c.payload.ImmediateResult
+	} else {
+		done = e.runWrite(agent.WithAccessRights(ctx, rights), tx, c.tool, &row, c.payload.Args, nil)
+		if done.execErr != nil {
+			return done, done.execErr
+		}
+	}
+	result, err := json.Marshal(sanitizeAuditValue(done.result))
+	if err != nil {
+		return done, err
+	}
+	c.prepared.Request = nil
+	c.prepared.Preview = nil
+	c.prepared.PreviewHash = ""
+	saved, cancel := context.WithTimeout(context.WithoutCancel(ctx), actionCompletionTimeout)
+	defer cancel()
+	if c.id != 0 {
+		return done, db.CompletePendingAuditWithSource(saved, tx, row.ID, "executed", agent.ConfirmSourceUser, result)
+	}
+	return done, db.CompleteAudit(saved, tx, row.ID, "executed", result)
+}

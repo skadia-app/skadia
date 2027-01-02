@@ -55,6 +55,17 @@ CREATE FUNCTION pg_temp.key_for(rel text, idx int) RETURNS uuid LANGUAGE sql STA
     SELECT CASE WHEN rel IS NULL OR rel='users' THEN id ELSE md5(rel||id::text)::uuid END FROM subjects WHERE n=idx
 $$;
 
+-- The audit log is seeded first and assigns its own numeric identities.
+-- Subjects without a log entry use a key outside the sequence.
+CREATE FUNCTION pg_temp.reference_key(rel text, idx int) RETURNS text LANGUAGE plpgsql STABLE AS $$
+BEGIN
+    IF rel='agent_audit_log' THEN
+        RETURN coalesce((SELECT id::text FROM agent_audit_log WHERE user_id=pg_temp.key_for('users',idx)),(-idx)::text);
+    END IF;
+    RETURN pg_temp.key_for(rel,idx)::text;
+END
+$$;
+
 CREATE FUNCTION pg_temp.sample(tab regclass, n int, attr pg_attribute) RETURNS text LANGUAGE plpgsql AS $$
 DECLARE
     typ text := attr.atttypid::regtype::text;
@@ -62,6 +73,7 @@ DECLARE
 BEGIN
     SELECT * INTO STRICT s FROM subjects WHERE subjects.n=$2;
     IF attr.attname='user_id' THEN RETURN s.id; END IF;
+    IF tab::text='agent_operations' AND attr.attname='audit_id' THEN RETURN pg_temp.reference_key('agent_audit_log',n); END IF;
     IF typ='uuid' THEN
         RETURN pg_temp.key_for(CASE
             WHEN attr.attname='id' THEN tab::text

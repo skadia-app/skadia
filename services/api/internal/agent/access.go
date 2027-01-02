@@ -33,6 +33,9 @@ func Assistant() AccessRef { return AccessRef{kind: accessAssistant} }
 // ExternalAccess names the access of a program outside of Skadia by its ID.
 func ExternalAccess(id string) AccessRef { return AccessRef{kind: accessExternal, id: id} }
 
+// ExternalID is the stable session of an external access, independent of its key.
+func (a AccessRef) ExternalID() string { return a.id }
+
 // IsAssistant reports whether the request comes from the chat.
 func (a AccessRef) IsAssistant() bool { return a.kind == accessAssistant }
 
