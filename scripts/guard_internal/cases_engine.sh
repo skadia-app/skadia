@@ -3598,6 +3598,118 @@ for efn_prof in public-body commit-message; do
     done
 done
 
+# Five complete addresses of official sources are no file names in the list of
+# notice sources. Every other spelling, place and text is still reported.
+ens_path=services/api/internal/geonotice/sources.json
+ens_dwd="https://www.dwd.de/DE/leistungen/opendata/help/warnungen"
+ens_blob="?__blob=publicationFile&v"
+ens_zip="https://opendata.dwd.de/weather/alerts/cap/COMMUNEUNION_EVENT_STAT/Z_CAP_C_EDZW_LATEST_PVW_STATUS_PREMIUMEVENT_COMMUNEUNION_DE.$E_ZIP"
+ens_profile="$ens_dwd/cap_dwd_profile_de_pdf_2_1_14.$E_PDF$ens_blob"
+ens_atlas="https://sg.geodatenzentrum.de/web_public/gdz/datenquellen/datenquellen_hochwasseratlas.$E_PDF"
+ens_urls=(
+    "$ens_zip"
+    "$ens_profile=3"
+    "$ens_dwd/cap_dwd_implementation_notes_de_pdf.$E_PDF$ens_blob=5"
+    "$ens_dwd/dwd_warnings_products_overview_de_pdf.$E_PDF$ens_blob=7"
+    "$ens_atlas"
+)
+ens_ok=("${ens_urls[@]/#/      \"url\": \"}")
+ens_ok=("${ens_ok[@]/%/\",}")
+ens_ok+=("\"api\":\"$ens_zip\",\"url\":\"$ens_atlas\"" "[\"$ens_zip\",\"$ens_zip\"]")
+ens_block=()
+for ens_url in "${ens_urls[@]}"; do
+    case "$ens_url" in *".$E_ZIP") ens_ext="$E_ZIP" ;; *) ens_ext="$E_PDF" ;; esac
+    ens_block+=(
+        "\"url\": \"x$ens_url\""
+        "\"url\": \"see $ens_url\""
+        "\"url\": \"$ens_url.x\""
+        "\"url\": \"$ens_url/x\""
+        "\"url\": \"$ens_url&x=1\""
+        "\"url\": \"$ens_url \""
+        "\"url\": \"${ens_url/https:/http:}\""
+        "\"url\": \"${ens_url/.de\//.de.example.org/}\""
+        "\"url\": \"${ens_url/.de\//.de/other/}\""
+        "\"url\": \"${ens_url%/*}/$efn_real\""
+        "\"url\": \"${ens_url/.$ens_ext/-x.$ens_ext}\""
+        "\"url\": \"$ens_url\", \"file\": \"$efn_real\""
+        "\"file\": \"$efn_real\", \"url\": \"$ens_url\""
+        "\"url\": \"$ens_url\" $efn_real"
+        "\"url\": \"$ens_url,$efn_real\""
+        "\"text\": \"\\\"$ens_url\\\"\""
+        "url: $ens_url"
+        "'$ens_url'"
+    )
+    # Every dot of the host and the version in the query count as written.
+    ens_host="${ens_url#https://}"
+    ens_host="${ens_host%%/*}"
+    ens_block+=(
+        "\"url\": \"${ens_url/"$ens_host"/"${ens_host/./x}"}\""
+        "\"url\": \"${ens_url/"$ens_host"/"${ens_host%.de}xde"}\""
+    )
+    case "$ens_url" in *=[0-9]) ens_block+=("\"url\": \"${ens_url%=*}=9\"") ;; esac
+done
+ens_block+=(
+    "\"url\": \"$ens_profile=33\""
+    "\"url\": \"${ens_profile%"$ens_blob"}\""
+    "\"url\": \"${ens_profile/2_1_14/2_1_15}=3\""
+    "\"url\": \"${ens_zip/_DE./_EN.}\""
+    "\"url\": \"${ens_atlas/web_public/WEB_PUBLIC}\""
+)
+EN="$TMP/notice-sources"
+new_repo "$EN"
+EN_BASE=$(git -C "$EN" rev-parse HEAD) || exit 2
+ens_scan() { # label, expected findings, path, lines: staged, as a commit, as a diff
+    local label="$1" want="$2" path="$3" where
+    shift 3
+    git -C "$EN" reset -q --hard "$EN_BASE"
+    mkdir -p "$EN/$(dirname "$path")"
+    printf '%s\n' "$@" > "$EN/$path"
+    git -C "$EN" add -- "$path"
+    diff_for "$path" "$@" > "$TMP/ens.diff"
+    for where in staged range diff; do
+        case "$where" in
+            staged) set -- --default-tip "$EN_BASE" --staged ;;
+            range)
+                git -C "$EN" commit -qm sources || exit 2
+                set -- --default-tip "$EN_BASE" --range "$EN_BASE..HEAD"
+                ;;
+            diff) set -- --diff-file "$TMP/ens.diff" ;;
+        esac
+        tsv_in "$EN" "$KIT/guard-scan" --format tsv "$@"
+        expect_status "$((want > 0))" "notice sources: $label, $where"
+        expect_count "$want" '^sensitive-filename' "notice sources: $label, $where, file names"
+        expect_count "$want" . "notice sources: $label, $where, all findings"
+    done
+}
+ens_scan "listed addresses" 0 "$ens_path" "${ens_ok[@]}"
+ens_scan "other spellings" "${#ens_block[@]}" "$ens_path" "${ens_block[@]}"
+for ens_other in services/api/internal/geonotice/other.json services/api/internal/geonotice/sources.json.txt \
+    services/api/internal/geonotice/regions/sources.json "x/$ens_path" sources.json README.md \
+    services/api/internal/geonotice/Sources.json frontend/package-lock.json .github/workflows/sources.yml; do
+    ens_scan "at $ens_other" "${#ens_ok[@]}" "$ens_other" "${ens_ok[@]}"
+done
+# The other rules still read the line.
+git -C "$EN" reset -q --hard "$EN_BASE"
+mkdir -p "$EN/${ens_path%/*}"
+printf '"url": "%s", "x": "%s"\n' "$ens_zip" "$COORD" "$ens_zip" "$MAIL" "$ens_zip" "$HOME_PATH" > "$EN/$ens_path"
+git -C "$EN" add -- "$ens_path"
+tsv_in "$EN" "$KIT/guard-scan" --format tsv --staged
+expect_status 1 "notice sources: other rules"
+expect_no_out "sensitive-filename" "notice sources: other rules, address released"
+for ens_rule in coordinate pii-email local-path; do
+    expect_out "$ens_rule${TAB}privacy${TAB}" "notice sources: other rules, $ens_rule"
+done
+# Texts have no path: a commit message or a description names no such file.
+for ens_prof in commit-message public-body; do
+    : > "$TMP/ens-rec"
+    for ens_i in "${!ens_ok[@]}"; do
+        printf 'field%s\0\0\0first line\n%s\0' "$ens_i" "${ens_ok[$ens_i]}" >> "$TMP/ens-rec"
+    done
+    tsv_in "$TMP" "$KIT/guard-scan" --format tsv --profile "$ens_prof" --records "$TMP/ens-rec"
+    expect_status 1 "notice sources: $ens_prof"
+    expect_count "${#ens_ok[@]}" '^sensitive-filename' "notice sources: $ens_prof, count"
+done
+
 # Exact per-path filename template allowlist (.githooks/filename-templates.allow):
 # - Allowed quoted literals require their exact path/case and complete source context.
 # - Standalone diffs retain strict classification even for those literal templates.
