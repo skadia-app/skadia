@@ -484,6 +484,21 @@ func (h *Handler) GetRecentTraining(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, recent)
 }
 
+// GetYearRidge returns the sums of every year up to today, in total, up to the
+// present day of the year and per week, with the biggest outings of each week.
+func (h *Handler) GetYearRidge(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	ridge, err := h.DB.GetYearRidge(r.Context(), userID)
+	if err != nil {
+		writeAnalyticsReadError(w, r, "Internal Server Error", "failed to load the weeks of the years", err, "user_id", userID)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, ridge)
+}
+
 // ---------------------------------------------------------------------------
 // Zone Distribution
 // ---------------------------------------------------------------------------

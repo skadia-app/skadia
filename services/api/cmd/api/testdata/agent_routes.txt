@@ -33,6 +33,7 @@ tool aggregate_time_series
   GET /api/v1/analytics/recent-training
   GET /api/v1/analytics/training-volume
   GET /api/v1/analytics/year-progression
+  GET /api/v1/analytics/year-ridge
   GET /api/v1/analytics/yearly-overview
 
 tool query_records

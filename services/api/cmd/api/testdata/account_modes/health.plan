@@ -51,6 +51,7 @@ read a GET /api/v1/analytics/training-volume 200 has=59
 read a GET /api/v1/analytics/weight 200 has=70.707
 read a GET /api/v1/analytics/year-progression 200 has="years":[{
 read a GET /api/v1/analytics/year-progression-rolling 200 has="years":[{
+read a GET /api/v1/analytics/year-ridge 200 has=$act$
 read a GET /api/v1/analytics/yearly-overview 200 has="count":1
 read a GET /api/v1/analytics/zone-distribution 200 has="zone_1":240
 read a GET /api/v1/personal-records 200 has=$ride$
