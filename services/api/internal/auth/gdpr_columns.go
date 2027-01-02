@@ -59,6 +59,7 @@ var ExportDenyColumns = map[string][]string{
 	"activities":             {"exclude_from_stats", "rule_pending_gear_ids", "rule_unavailable_sources", "rule_gear_handoff_until"},
 	"automation_rules":       {"gear_delivery_digest", "version"},
 	"agent_audit_log":        {"args", "result_detail"},
+	"agent_import_origins":   {"attempt_id", "file_id"}, // state of the running import on this installation
 	"agent_confirmations":    {"args", "metadata"},
 	"agent_operations":       {"request", "preview", "preview_hash", "has_request", "fingerprint"},
 	"agent_route_references": {"id", "payload"},
