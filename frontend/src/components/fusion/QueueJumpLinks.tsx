@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
+import { useHashJump } from '@/hooks/useHashJump'
 import { fmtNumber } from '@/lib/format'
 
 export interface QueueSection {
@@ -13,8 +14,6 @@ export default function QueueJumpLinks({ sections }: { sections: QueueSection[] 
   const { t } = useTranslation()
   const bar = useRef<HTMLElement>(null)
   const { hash, key, search } = useLocation()
-  const canceled = useRef(false)
-  const landed = useRef(false)
   const targetId = sections.find(section => '#' + section.id === hash)?.id
   const visible = sections.length > 1
 
@@ -37,12 +36,7 @@ export default function QueueJumpLinks({ sections }: { sections: QueueSection[] 
     }
   }, [visible])
 
-  // The location key changes even when following the same link again.
-  // Wait for conditional headings, then follow layout shifts from staged
-  // rendering and estimated card heights only until the user moves on.
   useLayoutEffect(() => {
-    canceled.current = false
-    landed.current = false
     // Back to the unfragmented page restores scroll but can leave keyboard
     // focus several screens away, on the last heading or inside its section.
     const active = document.activeElement
@@ -53,36 +47,7 @@ export default function QueueJumpLinks({ sections }: { sections: QueueSection[] 
     }
   }, [hash, key])
 
-  useLayoutEffect(() => {
-    // A section that disappears and returns with fresh data is not a new jump.
-    if (!hash || canceled.current || landed.current) return
-    const controller = new AbortController()
-    const options = { signal: controller.signal, passive: true }
-    const target = targetId ? document.getElementById(targetId) : null
-    const align = () => target?.scrollIntoView?.({ block: 'start', behavior: 'instant' })
-    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(align) : null
-    const cleanup = () => {
-      controller.abort()
-      observer?.disconnect()
-    }
-    const stop = () => {
-      canceled.current = true
-      cleanup()
-    }
-    for (const event of ['pointerdown', 'wheel', 'keydown', 'touchstart']) window.addEventListener(event, stop, options)
-    if (target) {
-      landed.current = true
-      target.focus({ preventScroll: true })
-      target.addEventListener('blur', stop, options)
-      align()
-      const nav = bar.current
-      if (nav?.parentElement) {
-        observer?.observe(nav)
-        observer?.observe(nav.parentElement)
-      }
-    }
-    return cleanup
-  }, [hash, key, targetId])
+  useHashJump(targetId, bar)
 
   if (!visible) return null
   return (
