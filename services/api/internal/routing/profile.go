@@ -140,10 +140,13 @@ func BuildCostConfig(p ProfileConfig) (*CostConfig, error) {
 	return cfg, nil
 }
 
-// DefaultCostConfig returns a CostConfig for the default trekking profile;
-// nil while the profiles are not loaded.
+// DefaultProfileName is the profile of a request that names none.
+const DefaultProfileName = "trekking"
+
+// DefaultCostConfig returns a CostConfig for the default profile; nil while the
+// profiles are not loaded.
 func DefaultCostConfig() *CostConfig {
-	cfg, _ := BuildCostConfig(ProfileConfig{Profile: "trekking"})
+	cfg, _ := BuildCostConfig(ProfileConfig{Profile: DefaultProfileName})
 	return cfg
 }
 
