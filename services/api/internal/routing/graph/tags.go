@@ -210,7 +210,7 @@ func EncodeOSMTags(t *RawTags) uint64 {
 	v |= uint64(ParseMtbScale(t.MtbScale)) << 17
 	v |= uint64(smoothnessEnum[t.Smoothness]) << 20
 	v |= uint64(accessEnum[t.Access]) << 24
-	v |= uint64(accessEnum[t.Bicycle]) << 27
+	v |= uint64(bicycleAccess(t)) << 27
 	v |= uint64(accessEnum[t.Foot]) << 30
 	v |= uint64(accessEnum[t.Horse]) << 33
 	if t.Oneway {

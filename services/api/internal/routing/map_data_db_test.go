@@ -66,6 +66,8 @@ type testMap struct {
 	router *UnifiedRouter
 }
 
+// buildTestMap builds the graph of the given ways. Without ground the area is
+// flat.
 func buildTestMap(t *testing.T, ground terrain, ways ...mapWay) testMap {
 	t.Helper()
 	seed, ctx := testdb.Open(t), context.Background()
@@ -73,7 +75,11 @@ func buildTestMap(t *testing.T, ground terrain, ways ...mapWay) testMap {
 	for i, w := range ways {
 		ids[i] = w.id
 	}
-	t.Cleanup(func() { _, _ = seed.Exec(ctx, `DELETE FROM osm_ways WHERE osm_id = ANY($1)`, ids) })
+	defer func() {
+		if _, err := seed.Exec(ctx, `DELETE FROM osm_ways WHERE osm_id = ANY($1)`, ids); err != nil {
+			t.Errorf("remove ways: %v", err)
+		}
+	}()
 	for _, w := range ways {
 		line := make([]string, len(w.line))
 		for i, p := range w.line {
@@ -92,13 +98,12 @@ func buildTestMap(t *testing.T, ground terrain, ways ...mapWay) testMap {
 			t.Fatalf("insert way %d: %v", w.id, err)
 		}
 	}
-	var reader dem.Reader
-	if ground != nil {
-		reader = ground
+	if ground == nil {
+		ground = func(mapPlace) float64 { return 500 }
 	}
 	pool, _ := strict.Open(t)
 	bbox := [4]float64{mapDataLat - 0.4, mapDataLng - 0.4, mapDataLat + 0.4, mapDataLng + 0.4}
-	g, err := graph.Build(dbaccount.System(t.Context(), dbaccount.Maps), pool, "", &bbox, reader, nil, nil)
+	g, err := graph.Build(dbaccount.System(t.Context(), dbaccount.Maps), pool, "", &bbox, ground, nil, nil)
 	if err != nil {
 		t.Fatalf("build graph: %v", err)
 	}
@@ -264,6 +269,46 @@ func TestBuildLevelsBridgesWithoutMeasurements(t *testing.T) {
 			r := m.route(t, ProfileConfig{Profile: "hiking"}, mapPlace{299, -90}, mapPlace{301, 90})
 			if flat && r.AscentM+r.DescentM > 1 {
 				t.Errorf("ascent %.1f m, descent %.1f m past the end of the bridge, want none", r.AscentM, r.DescentM)
+			}
+		})
+	}
+}
+
+// usedWays returns the ways of a route by their id.
+func (m testMap) usedWays(r *RouteResult) map[int64]bool {
+	used := map[int64]bool{}
+	for _, h := range r.EdgeHandles {
+		used[m.router.Reader().EdgeOSMID(h)] = true
+	}
+	return used
+}
+
+func TestBuildKeepsTheCyclingRules(t *testing.T) {
+	bike := ProfileConfig{Profile: "trekking"}
+	const direct, around = -7000111, -7000112
+	start, end := mapPlace{-500, 0}, mapPlace{900, 0}
+	ends := []mapWay{
+		{id: -7000113, columns: map[string]any{"highway": "cycleway"}, line: []mapPlace{{-600, 0}, {0, 0}}},
+		{id: -7000114, columns: map[string]any{"highway": "cycleway"}, line: []mapPlace{{400, 0}, {1000, 0}}},
+	}
+	detour := mapWay{id: around, columns: map[string]any{"highway": "cycleway"}, line: []mapPlace{{0, 0}, {0, 60}, {400, 60}, {400, 0}}}
+	for name, columns := range map[string]map[string]any{
+		"a cycle path alongside has to be used": {"highway": "residential", "surface": "asphalt", "bicycle": "use_sidepath"},
+		"cyclists have to dismount":             {"highway": "cycleway", "bicycle": "dismount"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			way := mapWay{id: direct, columns: columns, line: []mapPlace{{0, 0}, {400, 0}}}
+			m := buildTestMap(t, nil, append(ends, way, detour)...)
+			if used := m.usedWays(m.route(t, bike, start, end)); used[direct] || !used[around] {
+				t.Errorf("bike uses %v, want the cycle path %d", used, around)
+			}
+			if used := m.usedWays(m.route(t, ProfileConfig{Profile: "hiking"}, start, end)); !used[direct] {
+				t.Errorf("walker uses %v, want the direct way %d", used, direct)
+			}
+			// Without another way the bike still gets through.
+			m = buildTestMap(t, nil, append(ends, way)...)
+			if used := m.usedWays(m.route(t, bike, start, end)); !used[direct] {
+				t.Errorf("bike uses %v, want the direct way %d", used, direct)
 			}
 		})
 	}

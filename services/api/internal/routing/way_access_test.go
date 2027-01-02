@@ -80,6 +80,18 @@ func TestWayAccess(t *testing.T) {
 		{"access=no, bicycle=no", graph.RawTags{Highway: "path", Access: "no", Bicycle: "no"}, use{closed, closed}},
 		{"access=private, bicycle=no, foot=designated", graph.RawTags{Highway: "path", Access: "private", Bicycle: "no", Foot: "designated"}, use{pushing, open}},
 
+		// Values of the bicycle tag with a meaning of their own. None opens a private way.
+		{"bicycle=dismount", graph.RawTags{Highway: "path", Bicycle: "dismount"}, use{pushing, open}},
+		{"access=private, bicycle=dismount, foot=yes", graph.RawTags{Highway: "path", Access: "private", Bicycle: "dismount", Foot: "yes"}, use{closed, open}},
+		{"bicycle=use_sidepath", graph.RawTags{Highway: "secondary", Bicycle: "use_sidepath"}, use{destination, open}},
+		{"footway, bicycle=use_sidepath", graph.RawTags{Highway: "footway", Bicycle: "use_sidepath"}, use{pushing, open}},
+		{"pedestrian, bicycle=use_sidepath", graph.RawTags{Highway: "pedestrian", Bicycle: "use_sidepath"}, use{pushing, open}},
+		{"bridleway, bicycle=use_sidepath", graph.RawTags{Highway: "bridleway", Bicycle: "use_sidepath"}, use{pushing, open}},
+		{"footway, bicycle=use_sidepath, foot=no", graph.RawTags{Highway: "footway", Bicycle: "use_sidepath", Foot: "no"}, use{closed, closed}},
+		{"access=private, bicycle=use_sidepath, foot=yes", graph.RawTags{Highway: "path", Access: "private", Bicycle: "use_sidepath", Foot: "yes"}, use{closed, open}},
+		{"access=no, bicycle=use_sidepath, foot=yes", graph.RawTags{Highway: "path", Access: "no", Bicycle: "use_sidepath", Foot: "yes"}, use{pushing, open}},
+		{"trunk, bicycle=use_sidepath, foot=yes", graph.RawTags{Highway: "trunk", Bicycle: "use_sidepath", Foot: "yes"}, use{closed, open}},
+
 		// Nobody pushes a bike along the lane of a main road.
 		{"primary, bicycle=no", graph.RawTags{Highway: "primary", Bicycle: "no"}, use{closed, open}},
 		{"primary, bicycle=no, no sidewalk", graph.RawTags{Highway: "primary", Bicycle: "no", Sidewalk: "no"}, use{closed, open}},
@@ -365,6 +377,7 @@ func TestBikeAccessOnWalkingWays(t *testing.T) {
 				{graph.RawTags{Access: "no", Foot: "yes"}, true, false},
 				{graph.RawTags{Access: "no", Foot: "yes", MtbScale: "0"}, true, false},
 				{graph.RawTags{MtbScale: "0"}, name != "mtb", false},
+				{graph.RawTags{MtbScale: "0", Bicycle: "use_sidepath"}, name != "mtb", false},
 				{graph.RawTags{MtbScale: "0", Bicycle: "no"}, true, false},
 				{graph.RawTags{MtbScale: "0", Bicycle: "private"}, false, true},
 				{graph.RawTags{MtbScale: "0", Access: "private", Foot: "yes"}, false, true},
