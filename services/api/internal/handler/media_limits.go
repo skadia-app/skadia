@@ -24,6 +24,7 @@ const (
 	codeActivityPhotoLimitReached = "activity_photo_limit_reached"
 	codeRoutePhotoLimitReached    = "route_photo_limit_reached"
 	codeStorageQuotaExceeded      = "storage_quota_exceeded"
+	codePhotoQuestionClosed       = "photo_question_closed"
 )
 
 type routePhotoLimitError struct {

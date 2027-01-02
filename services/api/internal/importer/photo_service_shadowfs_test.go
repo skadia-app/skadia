@@ -1509,7 +1509,7 @@ func TestDiscardedPhotoStillFindsItsActivity(t *testing.T) {
 }
 
 // The question about a photo that reached its activity another way is closed.
-// Discarding it from a page that still shows it means nothing for the photo.
+// Discarding it from a page that still shows it is refused.
 func TestDiscardedEntryOfStoredPhoto(t *testing.T) {
 	ctx := t.Context()
 	svc, pool, userID, activityID := newPhotoServiceStorageFixture(t)
@@ -1523,8 +1523,8 @@ func TestDiscardedEntryOfStoredPhoto(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.DB.DeleteImportQueueItem(ctx, queued.QueueEntryID, userID); err != nil {
-		t.Fatal(err)
+	if _, err := svc.DB.DeleteImportQueueItem(ctx, queued.QueueEntryID, userID); !errors.Is(err, database.ErrPhotoImportQueueNotPending) {
+		t.Fatalf("discard = %v, want %v", err, database.ErrPhotoImportQueueNotPending)
 	}
 	assertIgnoredPhotos(t, svc, userID, 0)
 	if _, err := pool.Exec(ctx, `DELETE FROM activity_photos WHERE id = $1`, stored.PhotoID); err != nil {

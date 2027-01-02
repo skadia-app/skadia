@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -174,11 +175,24 @@ func (h *Handler) PatchImportQueueItem(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.DB.UpdateImportQueueStatus(r.Context(), id, userID, req.Status, resolvedAt); err != nil {
+		if writePhotoQuestionClosed(w, err) {
+			return
+		}
 		slog.Error("update import queue status failed", "id", id, "reason", importdiag.LogReason(err))
 		httputil.WriteProblem(w, http.StatusInternalServerError, "Internal Error", "database error", "", "")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// writePhotoQuestionClosed answers a request about a photo question that was
+// answered, closed or discarded in the meantime.
+func writePhotoQuestionClosed(w http.ResponseWriter, err error) bool {
+	if !errors.Is(err, database.ErrPhotoImportQueueNotPending) {
+		return false
+	}
+	httputil.WriteProblem(w, http.StatusConflict, "Conflict", "the question about this photo is no longer open", codePhotoQuestionClosed, "")
+	return true
 }
 
 // DeleteImportQueueItem handles DELETE /api/v1/import-queue/{id}
@@ -191,6 +205,9 @@ func (h *Handler) DeleteImportQueueItem(w http.ResponseWriter, r *http.Request) 
 
 	fileIDs, err := h.DB.DeleteImportQueueItem(r.Context(), id, userID)
 	if err != nil {
+		if writePhotoQuestionClosed(w, err) {
+			return
+		}
 		slog.Error("delete import queue item failed", "id", id, "reason", importdiag.LogReason(err))
 		httputil.WriteProblem(w, http.StatusInternalServerError, "Internal Error", "database error", "", "")
 		return
@@ -238,7 +255,7 @@ func (h *Handler) AssignImportQueueItem(w http.ResponseWriter, r *http.Request) 
 		EnforceActivityPhotoLimit: true,
 	})
 	if err != nil {
-		if writeMediaUploadProblem(w, r, err) {
+		if writeMediaUploadProblem(w, r, err) || writePhotoQuestionClosed(w, err) {
 			return
 		}
 		slog.Error("assign queue item: ResolveQueuedPhoto failed", "id", id, "reason", importdiag.LogReason(err))

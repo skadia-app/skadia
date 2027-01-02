@@ -18,7 +18,7 @@ import {
 } from '@/api/importQueue'
 import type { ActivityPreview } from '@/api/activitySummary'
 import { fetchGear } from '@/api/gear'
-import { importReasonLabel, importRequestReason } from '@/lib/importDiagnostics'
+import { importReasonLabel, importRequestReason, isPhotoQuestionClosed } from '@/lib/importDiagnostics'
 import { isInvalidSportTupleError, resolveSportConflict } from '@/api/sportConflict'
 import { fetchActivities } from '@/api/activities'
 import { invalidateImportReview } from '@/lib/importReviewInvalidation'
@@ -239,20 +239,54 @@ function QueueActionError({ error }: { error: unknown }) {
   )
 }
 
+/** Assigns or discards a waiting photo. One that was closed elsewhere leaves the list with a note. */
+function PhotoAnswer({ item, activityId, onRefresh }: ItemProps & { activityId: string }) {
+  const { t } = useTranslation()
+  const { addToast } = useToast()
+  const onError = (error: unknown) => {
+    if (!isPhotoQuestionClosed(error)) return
+    addToast({ type: 'info', title: t('importQueue.errors.photoQuestionClosed') })
+    onRefresh()
+  }
+  const assignMutation = useMutation({
+    mutationFn: () => assignQueueItem(item.id, activityId),
+    onSuccess: onRefresh,
+    onError,
+  })
+  const dismissMutation = useMutation({
+    mutationFn: () => deleteQueueItem(item.id),
+    onSuccess: onRefresh,
+    onError,
+  })
+  const error = assignMutation.error ?? dismissMutation.error
+
+  return (
+    <>
+      <div className="flex gap-2">
+        <button
+          onClick={() => assignMutation.mutate()}
+          disabled={!activityId || assignMutation.isPending}
+          className="cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+        >
+          {assignMutation.isPending ? t('importQueue.actions.assigning') : t('importQueue.actions.assign')}
+        </button>
+        <button
+          onClick={() => dismissMutation.mutate()}
+          disabled={dismissMutation.isPending}
+          className="cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+        >
+          {t('importQueue.actions.discard')}
+        </button>
+      </div>
+      <QueueActionError error={isPhotoQuestionClosed(error) ? null : error} />
+    </>
+  )
+}
+
 function ImageNoExifItem({ item, onRefresh }: ItemProps) {
   const { t } = useTranslation()
   const [selectedActivityId, setSelectedActivityId] = useState('')
   const [selectedActivityTitle, setSelectedActivityTitle] = useState('')
-
-  const assignMutation = useMutation({
-    mutationFn: () => assignQueueItem(item.id, selectedActivityId),
-    onSuccess: onRefresh,
-  })
-
-  const dismissMutation = useMutation({
-    mutationFn: () => deleteQueueItem(item.id),
-    onSuccess: onRefresh,
-  })
 
   return (
     <div className="space-y-3">
@@ -275,23 +309,7 @@ function ImageNoExifItem({ item, onRefresh }: ItemProps) {
         }}
         placeholder={t('importQueue.selectActivityPlaceholder')}
       />
-      <div className="flex gap-2">
-        <button
-          onClick={() => assignMutation.mutate()}
-          disabled={!selectedActivityId || assignMutation.isPending}
-          className="cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-        >
-          {assignMutation.isPending ? t('importQueue.actions.assigning') : t('importQueue.actions.assign')}
-        </button>
-        <button
-          onClick={() => dismissMutation.mutate()}
-          disabled={dismissMutation.isPending}
-          className="cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-        >
-          {t('importQueue.actions.discard')}
-        </button>
-      </div>
-      <QueueActionError error={assignMutation.error ?? dismissMutation.error} />
+      <PhotoAnswer item={item} activityId={selectedActivityId} onRefresh={onRefresh} />
     </div>
   )
 }
@@ -303,16 +321,6 @@ function ImageAmbiguousItem({ item, onRefresh }: ItemProps) {
   const [selectedActivityTitle, setSelectedActivityTitle] = useState('')
 
   const candidates = item.metadata?.ambiguous_candidates ?? []
-
-  const assignMutation = useMutation({
-    mutationFn: () => assignQueueItem(item.id, selectedActivityId),
-    onSuccess: onRefresh,
-  })
-
-  const dismissMutation = useMutation({
-    mutationFn: () => deleteQueueItem(item.id),
-    onSuccess: onRefresh,
-  })
 
   return (
     <div className="space-y-3">
@@ -352,23 +360,7 @@ function ImageAmbiguousItem({ item, onRefresh }: ItemProps) {
           }}
         />
       )}
-      <div className="flex gap-2">
-        <button
-          onClick={() => assignMutation.mutate()}
-          disabled={!selectedActivityId || assignMutation.isPending}
-          className="cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-        >
-          {assignMutation.isPending ? t('importQueue.actions.assigning') : t('importQueue.actions.assign')}
-        </button>
-        <button
-          onClick={() => dismissMutation.mutate()}
-          disabled={dismissMutation.isPending}
-          className="cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-        >
-          {t('importQueue.actions.discard')}
-        </button>
-      </div>
-      <QueueActionError error={assignMutation.error ?? dismissMutation.error} />
+      <PhotoAnswer item={item} activityId={selectedActivityId} onRefresh={onRefresh} />
     </div>
   )
 }

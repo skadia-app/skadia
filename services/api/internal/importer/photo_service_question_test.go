@@ -59,15 +59,31 @@ func (q *photoTest) twin(photo []byte) string {
 
 func (q *photoTest) discard(id string) {
 	q.Helper()
+	if err := q.tryDiscard(id); err != nil {
+		q.Error(err)
+	}
+}
+
+// discardUnlessClosed is for a discard that can come too late.
+func (q *photoTest) discardUnlessClosed(id string) error {
+	if err := q.tryDiscard(id); !errors.Is(err, database.ErrPhotoImportQueueNotPending) {
+		return err
+	}
+	return nil
+}
+
+func (q *photoTest) tryDiscard(id string) error {
+	q.Helper()
 	files, err := q.svc.DB.DeleteImportQueueItem(q.ctx, id, q.user)
 	if err != nil {
-		q.Error(err)
+		return err
 	}
 	for _, file := range files {
 		if err := q.svc.ShadowFS.Delete(q.ctx, q.user, file); err != nil {
-			q.Error(err)
+			return err
 		}
 	}
+	return nil
 }
 
 const (
@@ -345,8 +361,8 @@ func TestPhotoQuestionRaces(t *testing.T) {
 			ids := []string{q.twin(photo), q.twin(photo)}
 			race(t,
 				func() error { _, err := q.attach(photo, activity); return err },
-				func() error { q.discard(ids[round%2]); return nil },
-				func() error { q.discard(ids[1-round%2]); return nil },
+				func() error { return q.discardUnlessClosed(ids[round%2]) },
+				func() error { return q.discardUnlessClosed(ids[1-round%2]) },
 			)
 			q.check("photo stays", 0, 0, 1, 0, 1)
 		})
@@ -379,7 +395,7 @@ func TestPhotoQuestionRaces(t *testing.T) {
 					}
 					return err
 				},
-				func() error { q.discard(answered); return nil },
+				func() error { return q.discardUnlessClosed(answered) },
 			)
 			if won {
 				q.check("answered", 0, 0, 1, 0, 1)

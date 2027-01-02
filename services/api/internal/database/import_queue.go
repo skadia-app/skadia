@@ -127,84 +127,74 @@ func insertImportQueueItem(ctx context.Context, q Querier, item ImportQueueItem)
 // When status is 'dismissed', the corresponding import_log entry (linked via
 // metadata->>'queue_id') is flipped from 'queued' to 'skipped' in the same
 // transaction so the UI reflects the dismissal immediately.
+// For a question about a photo that no longer waits, see keepClosedPhotoQuestion.
 func (db *DB) UpdateImportQueueStatus(ctx context.Context, id, userID, status string, resolvedAt *time.Time) error {
-	if status != "dismissed" {
-		_, err := db.Pool.Exec(ctx, `
+	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		if err := keepClosedPhotoQuestion(ctx, tx, id, userID, status); err != nil {
+			return err
+		}
+		if status == "dismissed" {
+			if err := ignoreQueuedPhoto(ctx, tx, id, userID); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, `
 			UPDATE import_queue
 			SET status = $1, resolved_at = $2
-			WHERE id = $3 AND user_id = $4
-		`, status, resolvedAt, id, userID)
-		return err
-	}
-
-	tx, err := db.Pool.Begin(ctx)
+			WHERE id = $3 AND user_id = $4`,
+			status, resolvedAt, id, userID,
+		); err != nil {
+			return err
+		}
+		if status == "dismissed" {
+			return skipQueuedLogEntries(ctx, tx, id, userID)
+		}
+		return nil
+	})
 	if err != nil {
-		return fmt.Errorf("dismiss queue: begin tx: %w", err)
+		return fmt.Errorf("update queue status: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	return nil
+}
 
-	if err := ignoreQueuedPhoto(ctx, tx, id, userID); err != nil {
-		return fmt.Errorf("dismiss queue: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE import_queue
-		SET status = $1, resolved_at = $2
-		WHERE id = $3 AND user_id = $4`,
-		status, resolvedAt, id, userID,
-	); err != nil {
-		return fmt.Errorf("dismiss queue: update queue: %w", err)
-	}
-
-	if _, err := tx.Exec(ctx, `
+// skipQueuedLogEntries ends the entries of the import log that wait for a
+// discarded item.
+func skipQueuedLogEntries(ctx context.Context, tx pgx.Tx, id, userID string) error {
+	_, err := tx.Exec(ctx, `
 		UPDATE import_log
 		SET status = 'skipped', updated_at = NOW()
 		WHERE user_id = $1
 		  AND status = 'queued'
 		  AND metadata->>'queue_id' = $2`,
-		userID, id,
-	); err != nil {
-		return fmt.Errorf("dismiss queue: update log: %w", err)
-	}
-
-	return tx.Commit(ctx)
+		userID, id)
+	return err
 }
 
 // DeleteImportQueueItem hard-deletes an item (dismiss) and returns the files
 // stored for it, which the caller deletes. Imports do not ask about a discarded
-// photo again.
+// photo again. For a question about a photo that no longer waits, see
+// keepClosedPhotoQuestion. An item that is gone already is no error.
 func (db *DB) DeleteImportQueueItem(ctx context.Context, id, userID string) (fileIDs []string, err error) {
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("delete queue: begin tx: %w", err)
-	}
-	defer tx.Rollback(ctx)
-
-	if err := ignoreQueuedPhoto(ctx, tx, id, userID); err != nil {
-		return nil, fmt.Errorf("delete queue: %w", err)
-	}
 	// The item before its log entry, in the same order as an assignment. Its
 	// files can have changed until now.
 	var metadata map[string]any
-	if err := tx.QueryRow(ctx,
-		`DELETE FROM import_queue WHERE id = $1 AND user_id = $2 RETURNING COALESCE(metadata, '{}')`,
-		id, userID,
-	).Scan(&metadata); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return nil, fmt.Errorf("delete queue: delete item: %w", err)
-	}
-
-	if _, err := tx.Exec(ctx, `
-		UPDATE import_log
-		SET status = 'skipped', updated_at = NOW()
-		WHERE user_id = $1
-		  AND status = 'queued'
-		  AND metadata->>'queue_id' = $2`,
-		userID, id,
-	); err != nil {
-		return nil, fmt.Errorf("delete queue: update log: %w", err)
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("delete queue: commit: %w", err)
+	err = pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		if err := keepClosedPhotoQuestion(ctx, tx, id, userID, "dismissed"); err != nil {
+			return err
+		}
+		if err := ignoreQueuedPhoto(ctx, tx, id, userID); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx,
+			`DELETE FROM import_queue WHERE id = $1 AND user_id = $2 RETURNING COALESCE(metadata, '{}')`,
+			id, userID,
+		).Scan(&metadata); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		return skipQueuedLogEntries(ctx, tx, id, userID)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("delete queue item: %w", err)
 	}
 	return queueFileIDs(metadata), nil
 }

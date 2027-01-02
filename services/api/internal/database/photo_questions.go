@@ -20,6 +20,29 @@ import (
 // Lock order of everything that changes a question: the question, several ones
 // by ID, then the ignored photo, then the import log.
 
+// keepClosedPhotoQuestion locks an item of the import queue that is about to get
+// the status, and refuses this with ErrPhotoImportQueueNotPending for a question
+// about a photo that no longer waits. Its file is gone, so that it cannot be
+// opened again. If it was answered or closed, it cannot be discarded either: it
+// shows where the user put the photo.
+func keepClosedPhotoQuestion(ctx context.Context, tx pgx.Tx, id, userID, status string) error {
+	var closed bool
+	err := tx.QueryRow(ctx, `
+		SELECT queue_type = ANY($3) AND (status = 'resolved' OR status <> 'pending' AND $4 = 'pending')
+		FROM import_queue WHERE id = $1 AND user_id = $2 FOR UPDATE`,
+		id, userID, PhotoQueueTypes, status).Scan(&closed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if closed {
+		return ErrPhotoImportQueueNotPending
+	}
+	return nil
+}
+
 // ErrPhotoImportQueueNotPending means that a question about a photo no longer
 // waits for an answer: it was answered, closed or discarded.
 var ErrPhotoImportQueueNotPending = errors.New("photo queue item is no longer pending")

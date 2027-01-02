@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -308,5 +309,70 @@ func TestQuestionGetsItsFileBack(t *testing.T) {
 				q.check("answered", "0 open, 0 waiting, 1 attached")
 			})
 		}
+	}
+}
+
+// A question can still be open in another window.
+func TestClosedPhotoQuestionIsAConflict(t *testing.T) {
+	q := newPhotoQuestions(t)
+	conflict := func(step string, rec *httptest.ResponseRecorder) {
+		t.Helper()
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"photo_question_closed"`) {
+			t.Errorf("%s = %d %s, want a conflict with its own code", step, rec.Code, rec.Body)
+		}
+	}
+	reopen := func(id string) *httptest.ResponseRecorder {
+		return q.request(q.h.PatchImportQueueItem, http.MethodPatch, id, `{"status":"pending"}`)
+	}
+	discard := func(id string) *httptest.ResponseRecorder {
+		return q.request(q.h.DeleteImportQueueItem, http.MethodDelete, id, "")
+	}
+	answered := q.ask(jpegPatternTestImage(t, 48, 48, 90))
+	if rec := reopen(answered); rec.Code != http.StatusNoContent {
+		t.Errorf("open question = %d %s", rec.Code, rec.Body)
+	}
+	if rec := q.answer(answered); rec.Code != http.StatusCreated {
+		t.Fatalf("answer = %d %s", rec.Code, rec.Body)
+	}
+	conflict("second answer", q.answer(answered))
+	conflict("open again", reopen(answered))
+	// The question shows that the user put the photo there.
+	notDiscarded := func(step, id string) {
+		t.Helper()
+		conflict(step+", discard", discard(id))
+		conflict(step+", dismiss", q.request(q.h.PatchImportQueueItem, http.MethodPatch, id, `{"status":"dismissed"}`))
+		if got := q.text(`SELECT COALESCE((SELECT status FROM import_queue WHERE id = $1), 'gone')`, id); got != "resolved" {
+			t.Errorf("%s: question is %s, want it to stay resolved", step, got)
+		}
+	}
+	notDiscarded("answered", answered)
+
+	discarded := q.ask(jpegPatternTestImage(t, 60, 20, 90))
+	for _, step := range []string{"discard", "second discard"} {
+		if rec := discard(discarded); rec.Code != http.StatusNoContent {
+			t.Fatalf("%s = %d %s", step, rec.Code, rec.Body)
+		}
+	}
+	conflict("answer after a discard", q.answer(discarded))
+
+	photo := jpegPatternTestImage(t, 20, 60, 90)
+	closed := q.ask(photo)
+	q.uploadToActivity(photo)
+	conflict("answer to a closed question", q.answer(closed))
+	notDiscarded("closed", closed)
+	q.check("nothing else changed", "0 open, 0 waiting, 2 attached")
+	conflict("unknown question", q.answer(uuid.NewString()))
+
+	other, err := q.h.DB.CreateImportQueueItem(q.ctx, database.ImportQueueItem{UserID: q.user, QueueType: "duplicate", OriginalFilename: "ride.gpx"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{"dismissed", "pending", "resolved"} {
+		if rec := q.request(q.h.PatchImportQueueItem, http.MethodPatch, other, `{"status":"`+status+`"}`); rec.Code != http.StatusNoContent {
+			t.Errorf("other item, %s = %d %s", status, rec.Code, rec.Body)
+		}
+	}
+	if rec := discard(other); rec.Code != http.StatusNoContent {
+		t.Errorf("other item, discard once it is done = %d %s", rec.Code, rec.Body)
 	}
 }
