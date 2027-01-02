@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { fetchEnrichmentStatus, fetchEnrichmentSettings, type EnrichmentModuleStatus } from '@/api/enrichment'
 import { reprocessActivity } from '@/api/activities'
+import { invalidateSummitVisits } from '@/lib/countingInvalidation'
 import { useToast } from '@/lib/toast'
 import type { EnrichmentSettings } from '@/api/types'
 import { MODULE_API_FIELD, MODULE_META, reprocessScopeForModule } from '@/lib/enrichmentModuleCatalog'
@@ -66,7 +67,7 @@ export default function EnrichmentStatusSection({
       queryClient.invalidateQueries({ queryKey: ['activity', activityId] })
       queryClient.invalidateQueries({ queryKey: ['activities'] })
       queryClient.invalidateQueries({ queryKey: ['geo-tags', activityId] })
-      queryClient.invalidateQueries({ queryKey: ['summit-tile-version'] })
+      invalidateSummitVisits(queryClient)
       queryClient.invalidateQueries({ queryKey: ['activity-stops', activityId] })
       queryClient.invalidateQueries({ queryKey: ['activity-track-summary', activityId] })
       queryClient.invalidateQueries({ queryKey: ['activity-climbs', activityId] })

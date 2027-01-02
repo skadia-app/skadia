@@ -12,6 +12,14 @@ import {
   SEGMENT_RESULT_QUERY_KEYS,
 } from '@/lib/valueCheckInvalidation'
 
+/** The visited summits and passes, as a list and on the map. */
+const SUMMIT_VISIT_KEYS: readonly string[] = ['summit-collection', 'summit-collection-all', 'summit-tile-version']
+
+/** After an enrichment, which creates the visits of an activity again. */
+export function invalidateSummitVisits(queryClient: QueryClient): void {
+  for (const key of SUMMIT_VISIT_KEYS) queryClient.invalidateQueries({ queryKey: [key] })
+}
+
 /**
  * Everything that counts activities: lists, statistics, records, summits,
  * tiles, tags, devices and workouts. Segment results are added by
@@ -32,9 +40,7 @@ const COUNTED_ACTIVITY_KEYS: readonly string[] = [
   'best-effort-exclusions',
   'terra-incognita',
   'visited-pois',
-  'summit-collection',
-  'summit-collection-all',
-  'summit-tile-version',
+  ...SUMMIT_VISIT_KEYS,
   'tags',
   'tag-delete-impact',
   'tag-merge-preview',
