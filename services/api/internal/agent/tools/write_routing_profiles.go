@@ -50,6 +50,7 @@ func CreateRoutingProfileVariantTool() *Tool {
 			"with that intent the list also names the settings changes can hold. Ask the user for the name. The base stays as it is and the copy is not made a default.",
 		InputSchema:          createRoutingProfileVariantInputSchema,
 		Permission:           PermissionWriteSafe,
+		ExternalWrite:        ExternalWritePolicy{Unavailable: "external accesses have no write grants"},
 		RequiredCapabilities: []string{capabilities.KeyBadRouter},
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,

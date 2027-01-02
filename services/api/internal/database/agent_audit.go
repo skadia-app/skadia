@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"time"
 
 	"github.com/google/uuid"
@@ -34,6 +35,14 @@ func CanonicalUUID(id string) string {
 	return id
 }
 
+const OperationCallPrefix = "operation:"
+
+var operationCall = regexp.MustCompile("^" + OperationCallPrefix + "[0-9a-f]{64}$")
+
+func IsOperationCall(id string) bool { return operationCall.MatchString(id) }
+
+var ErrPurgeInProgress = errors.New("account removal in progress")
+
 // BeginAuditSlot opens an account transaction. Callers that arbitrate a
 // claim or a pending decision keep the slot locked until the transaction ends.
 func (db *DB) BeginAuditSlot(ctx context.Context, userID, sessionID, toolCallID string, lock bool) (pgx.Tx, error) {
@@ -42,6 +51,16 @@ func (db *DB) BeginAuditSlot(ctx context.Context, userID, sessionID, toolCallID 
 		return nil, err
 	}
 	if lock {
+		if IsOperationCall(toolCallID) {
+			held, err := TrySharePurgeLockTx(ctx, tx, CanonicalUUID(userID))
+			if err != nil || !held {
+				_ = tx.Rollback(context.WithoutCancel(ctx))
+				if err == nil {
+					err = ErrPurgeInProgress
+				}
+				return nil, err
+			}
+		}
 		key := CanonicalUUID(userID) + ":" + CanonicalUUID(sessionID) + ":" + toolCallID
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", key); err != nil {
 			_ = tx.Rollback(context.WithoutCancel(ctx))

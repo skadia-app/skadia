@@ -509,12 +509,11 @@ func (e *ExecutionEnvelope) executeBoundWrite(ctx context.Context, tool *Tool, r
 	}
 	admission, stop := context.WithDeadline(ctx, until)
 	defer stop()
-	select {
-	case actionSlots <- struct{}{}:
-		defer func() { <-actionSlots }()
-	case <-admission.Done():
-		return nil, admission.Err()
+	releaseSlot, err := admitAction(admission)
+	if err != nil {
+		return nil, err
 	}
+	defer releaseSlot()
 	write := boundExecution{e: e, tool: tool, row: row, args: bound.Args, card: card, owned: owner != nil, caller: caller, existing: existing}
 	for range actionCompletionAttempts {
 		result, err, unclear := write.writeOnce(ctx, admission)
@@ -575,7 +574,7 @@ func (w *boundExecution) writeOnce(ctx, admission context.Context) (result any, 
 	}
 	// The user can take a right back until the change starts.
 	allowed := func() error {
-		if denied := e.recheckRights(admission, tx, w.tool, row.UserID, w.caller.Access, w.args); denied != nil {
+		if _, denied := e.recheckRights(admission, tx, w.tool, row.UserID, w.caller.Access, w.args); denied != nil {
 			return refusedWriteError{denied}
 		}
 		return nil

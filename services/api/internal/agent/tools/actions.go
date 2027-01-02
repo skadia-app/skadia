@@ -96,6 +96,9 @@ func (e *ExecutionEnvelope) PrepareAction(ctx context.Context, req ConfirmableAc
 }
 
 func (e *ExecutionEnvelope) prepareAction(ctx context.Context, req ConfirmableActionRequest, interactive bool) (*PreparedAction, error) {
+	if database.IsOperationCall(req.ToolCallID) {
+		return nil, agent.ErrToolForbidden
+	}
 	req.UserID = agent.CanonicalConfirmationID(req.UserID)
 	req.SessionID = agent.CanonicalConfirmationID(req.SessionID)
 
@@ -535,7 +538,7 @@ func (e *ExecutionEnvelope) scanActionAuditRow(row pgx.Row) (*database.AgentAudi
 	); err != nil {
 		return nil, err
 	}
-	if e.readsOnly(r.ToolName) {
+	if e.readsOnly(r.ToolName) || database.IsOperationCall(r.ToolCallID) {
 		return nil, pgx.ErrNoRows
 	}
 	return &r, nil
@@ -566,6 +569,15 @@ const maxConcurrentActions = 8
 // workshop journal, over another connection. Without a bound, enough actions
 // at once would hold every connection and wait for each other forever.
 var actionSlots = make(chan struct{}, maxConcurrentActions)
+
+func admitAction(ctx context.Context) (func(), error) {
+	select {
+	case actionSlots <- struct{}{}:
+		return func() { <-actionSlots }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
 
 func (e *ExecutionEnvelope) consumeWrite(ctx context.Context, actionID string, row, locked *database.AgentAuditRow, owner *agent.ChatRegistration) (agent.ConfirmResponse, json.RawMessage, error) {
 	if owner != nil {
@@ -608,12 +620,11 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 		admission, stop = context.WithDeadline(ctx, owner.WaitUntil())
 		defer stop()
 	}
-	select {
-	case actionSlots <- struct{}{}:
-		defer func() { <-actionSlots }()
-	case <-admission.Done():
-		return nil, admission.Err()
+	releaseSlot, err := admitAction(admission)
+	if err != nil {
+		return nil, err
 	}
+	defer releaseSlot()
 	tx, auditRow, err := e.beginPendingAuditTx(admission, req)
 	if err != nil {
 		return nil, err
@@ -668,15 +679,9 @@ type completedWrite struct {
 	transaction string
 }
 
-// completeWrite runs the write in tx and saves it together with its outcome.
-//
-// A journal entry of the workshop commits before this transaction and
-// carries the name of the action. Completing the action can therefore be
-// repeated: a write in tx was rolled back, and a workshop result from an
-// earlier attempt of this call (including an unchanged no-op) is preserved
-// by the workshop state in ctx.
-func (e *ExecutionEnvelope) completeWrite(ctx context.Context, tx pgx.Tx, tool *Tool, row *database.AgentAuditRow, args json.RawMessage, taken []byte, caller CallerContext, source string) (out completedWrite) {
-	defer tx.Rollback(context.WithoutCancel(ctx))
+// runWrite lends the transaction to the tool and reserves any follow-up job
+// before either kind of caller saves the outcome.
+func (e *ExecutionEnvelope) runWrite(ctx context.Context, tx pgx.Tx, tool *Tool, row *database.AgentAuditRow, args json.RawMessage, taken []byte) (out completedWrite) {
 	deps := &WriteExecutionDeps{Deps: e.Deps, Tx: tx, Taken: taken, AfterCommit: &out.saved.hooks}
 	out.execErr = e.Deps.DB.Accounts.InAgent(ctx, tx, func(call context.Context) error {
 		out.saved.call = call
@@ -687,7 +692,21 @@ func (e *ExecutionEnvelope) completeWrite(ctx context.Context, tx pgx.Tx, tool *
 	if out.execErr != nil {
 		return out
 	}
-	if out.execErr = deps.ruleJob.reserve(ctx, e.Deps.DB, tx, row.UserID); out.execErr != nil {
+	out.execErr = deps.ruleJob.reserve(ctx, e.Deps.DB, tx, row.UserID)
+	return out
+}
+
+// completeWrite runs the write in tx and saves it together with its outcome.
+//
+// A journal entry of the workshop commits before this transaction and
+// carries the name of the action. Completing the action can therefore be
+// repeated: a write in tx was rolled back, and a workshop result from an
+// earlier attempt of this call (including an unchanged no-op) is preserved
+// by the workshop state in ctx.
+func (e *ExecutionEnvelope) completeWrite(ctx context.Context, tx pgx.Tx, tool *Tool, row *database.AgentAuditRow, args json.RawMessage, taken []byte, caller CallerContext, source string) (out completedWrite) {
+	defer tx.Rollback(context.WithoutCancel(ctx))
+	out = e.runWrite(ctx, tx, tool, row, args, taken)
+	if out.execErr != nil {
 		return out
 	}
 	// The write is done; a caller that left must not undo its record.
@@ -696,13 +715,17 @@ func (e *ExecutionEnvelope) completeWrite(ctx context.Context, tx pgx.Tx, tool *
 	if out.err = e.Deps.DB.CompletePendingAuditWithSource(ctx, tx, row.ID, string(ActionStatusExecuted), source, actionDetailJSON(caller, "", "", out.result)); out.err != nil {
 		return out
 	}
+	out.commit(ctx, tx)
+	return out
+}
+
+func (out *completedWrite) commit(ctx context.Context, tx pgx.Tx) {
 	if len(out.saved.hooks) > 0 {
 		if out.err = tx.QueryRow(ctx, `SELECT pg_current_xact_id()::text`).Scan(&out.transaction); out.err != nil {
-			return out
+			return
 		}
 	}
 	out.err = tx.Commit(ctx)
-	return out
 }
 
 // startUnreported starts the follow-up work of an attempt whose commit
@@ -798,6 +821,7 @@ func (e *ExecutionEnvelope) preparePayload(ctx context.Context, tool *Tool, prep
 			out.Summary = prepared.Summary
 			out.SummaryParams = prepared.SummaryParams
 			out.Preview = prepared.Preview
+			out.ExternalScopes = prepared.ExternalScopes
 			out.RequireManualConfirm = prepared.RequireManualConfirm
 			out.checkPending = prepared.checkPending
 			out.ImmediateResult = prepared.ImmediateResult
