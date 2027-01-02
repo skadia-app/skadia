@@ -116,7 +116,19 @@ func TestWayAccess(t *testing.T) {
 		// Motorways stay closed.
 		{"motorway released for all", graph.RawTags{Highway: "motorway", Access: "yes", Bicycle: "designated", Foot: "designated", Sidewalk: "both"}, use{closed, closed}},
 		{"motorway_link released for all", graph.RawTags{Highway: "motorway_link", Access: "yes", Bicycle: "yes", Foot: "yes"}, use{closed, closed}},
-		{"ferry", graph.RawTags{Bicycle: "yes", Foot: "yes"}, use{closed, closed}},
+
+		// A ship takes a bike or it does not. Nobody pushes one over the water.
+		{"ferry", graph.RawTags{Highway: "ferry"}, use{open, open}},
+		{"ferry, both released", graph.RawTags{Highway: "ferry", Bicycle: "yes", Foot: "yes"}, use{open, open}},
+		{"ferry, foot=yes", graph.RawTags{Highway: "ferry", Foot: "yes"}, use{open, open}},
+		{"ferry, bicycle=no", graph.RawTags{Highway: "ferry", Bicycle: "no"}, use{closed, open}},
+		{"ferry, bicycle=no, foot=yes", graph.RawTags{Highway: "ferry", Bicycle: "no", Foot: "yes"}, use{closed, open}},
+		{"ferry, foot=no", graph.RawTags{Highway: "ferry", Foot: "no"}, use{open, closed}},
+		{"ferry, access=no", graph.RawTags{Highway: "ferry", Access: "no"}, use{closed, closed}},
+		{"ferry, access=private", graph.RawTags{Highway: "ferry", Access: "private"}, use{closed, closed}},
+		{"ferry, access=private, bicycle=yes", graph.RawTags{Highway: "ferry", Access: "private", Bicycle: "yes"}, use{open, closed}},
+		{"ferry, access=no, foot=yes", graph.RawTags{Highway: "ferry", Access: "no", Foot: "yes"}, use{closed, open}},
+		{"ferry, access=destination", graph.RawTags{Highway: "ferry", Access: "destination"}, use{destination, destination}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tags1, tags2 := graph.EncodeOSMTags(&tc.tags), graph.EncodeEdgeTags2(&tc.tags, &graph.RawEnrichment{})

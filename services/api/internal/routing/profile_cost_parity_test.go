@@ -20,7 +20,7 @@ func TestProfileCostExactResults(t *testing.T) {
 		"hiking":           "d012175b3d79081d",
 		"hiking/custom":    "68fe40dfd7a08974",
 		"hiking/limited":   "df6c793d417cbeb9",
-		"landmark":         "56b43e9512115c0f",
+		"landmark":         "e8e278b2e5e5060f",
 		"mtb":              "baf9ffb62338c90c",
 		"mtb/custom":       "3dc4298a04863708",
 		"mtb/limited":      "96206fcc02b486bf",
@@ -35,6 +35,7 @@ func TestProfileCostExactResults(t *testing.T) {
 	tags := profileCostParityTags()
 	for name, cfg := range profileCostParityConfigs(t) {
 		t.Run(name, func(t *testing.T) {
+			cfg.AllowFerries = new(false) // the landmarks include them, TestFerryCost has the price
 			cost := buildEdgeCostClosure(cfg)
 			if name == "landmark" {
 				cost = BuildLandmarkEdgeCostClosure()

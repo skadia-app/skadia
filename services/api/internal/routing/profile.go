@@ -683,10 +683,10 @@ func surfaceDownhillMod(sf uint8, wet bool) float32 {
 // for A*. If you add a new blocking cost-path, add the permissive flag here AND
 // extend TestLandmarkClosure_PermissiveFlags.
 //
-// Current permissive flags (5):
+// Current permissive flags (6):
 //
 //	MaxSacScale=6, MaxMtbScale=6, AllowSteps=true,
-//	MaxViaFerrata=6, AllowUnscaledViaFerrata=true.
+//	MaxViaFerrata=6, AllowUnscaledViaFerrata=true, AllowFerries=true.
 func landmarkClosureProfile() ProfileConfig {
 	allowUnscaled := true
 	return ProfileConfig{

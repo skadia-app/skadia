@@ -166,6 +166,10 @@ func buildSegmentsFromMessages(rawMessages any, coords []Coord) ([]map[string]an
 		tags1 := graph.EncodeOSMTags(rawTags)
 		tags2 := graph.EncodeEdgeTags2(rawTags, &graph.RawEnrichment{})
 		segment := segmentMap(prevIdx, endIdx, prevDistM, toDistM, tags1, tags2)
+		// The packed tags do not keep an unknown kind of way apart from a ferry.
+		if graph.IsFerry(tags1) && rawTags.Highway != "ferry" {
+			segment["highway"] = ""
+		}
 		segments = append(segments, segment)
 		addScaleRanges(&ranges, prevIdx, endIdx, tags1, tags2)
 		prevIdx = endIdx
@@ -245,8 +249,12 @@ func parseWayTags(s string) *graph.RawTags {
 		}
 		tags[key] = value
 	}
+	highway := tags["highway"]
+	if tags["route"] == "ferry" {
+		highway = "ferry"
+	}
 	return &graph.RawTags{
-		Highway:         tags["highway"],
+		Highway:         highway,
 		Surface:         tags["surface"],
 		Tracktype:       tags["tracktype"],
 		SacScale:        tags["sac_scale"],

@@ -242,6 +242,9 @@ func (r *RouteResult) segmentsWithPace() []RouteSegment {
 		if seg.FromIdx < 0 || seg.FromIdx >= seg.ToIdx || seg.ToIdx >= len(heights) {
 			continue
 		}
+		if seg.Highway == ferryName {
+			continue // No pace of the traveller applies on board.
+		}
 		distance := distances[seg.ToIdx] - distances[seg.FromIdx]
 		if distance <= 0 {
 			continue

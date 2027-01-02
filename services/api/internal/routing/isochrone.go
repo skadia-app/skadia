@@ -65,7 +65,9 @@ func (r *UnifiedRouter) isochrone(ctx context.Context, req IsochroneRequest) (*I
 	if len(req.Minutes) == 0 {
 		return nil, errors.New("isochrone: no time limit")
 	}
-	cfg, err := BuildCostConfig(ProfileConfig{Profile: req.Profile})
+	// The bands turn the cost of a path into a time at a riding or walking speed. That
+	// says nothing about a ship, so they stay on this side of the water.
+	cfg, err := BuildCostConfig(ProfileConfig{Profile: req.Profile, AllowFerries: new(false)})
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrUnknownProfile, err)
 	}

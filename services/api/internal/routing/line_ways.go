@@ -3,6 +3,8 @@ package routing
 import (
 	"math"
 	"slices"
+
+	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 )
 
 // lineWays lists the ways a line uses, in order. It includes those of which the
@@ -44,6 +46,28 @@ func (w *lineWays) addAfter(firstPoint int, lengthM float64, tags1, tags2 uint64
 	w.tags2 = append(w.tags2, tags2)
 	w.fromM = append(w.fromM, fromM)
 	w.toM = append(w.toM, fromM+lengthM)
+}
+
+// climbOf adds up the ascent and descent of a profile along the ways. Nobody climbs
+// on board, so after a ferry the sum goes on with the next elevation, whatever the
+// difference to those before, also if the ferry has none of its own.
+func (w *lineWays) climbOf(profile []ElevationPoint) (ascentM, descentM float64) {
+	way := 0
+	for i := 1; i < len(profile); i++ {
+		for way < len(w.toM) && w.toM[way] <= profile[i-1].DistM {
+			way++
+		}
+		onBoard := false
+		for k := way; k < len(w.toM) && w.fromM[k] < profile[i].DistM; k++ {
+			onBoard = onBoard || graph.IsFerry(w.tags1[k])
+		}
+		if !onBoard {
+			up, down := climbOf(profile[i-1 : i+1])
+			ascentM += up
+			descentM += down
+		}
+	}
+	return ascentM, descentM
 }
 
 // describeWays adds the ways of a finished line to a route.

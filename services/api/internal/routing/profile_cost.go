@@ -16,6 +16,7 @@ type preparedEdgeCosts struct {
 	road, directional                        bool
 	maxSac, maxMtb, maxVF, maxVisibility     int
 	allowUnscaledVF, allowSteps              bool
+	allowFerries                             bool
 	forest, noise, traffic, protected        float32
 	cycleBoost, hikeBoost, visibilityPenalty float32
 	surfaceChoice                            string
@@ -71,6 +72,7 @@ func newPreparedEdgeCosts(p ProfileConfig) *preparedEdgeCosts {
 		maxVisibility:     derefInt(p.MaxTrailVisibility),
 		allowUnscaledVF:   derefBool(p.AllowUnscaledViaFerrata),
 		allowSteps:        derefBool(p.AllowSteps),
+		allowFerries:      derefBool(p.AllowFerries),
 		surfaceChoice:     p.SurfaceTendency,
 		forest:            deref32(p.ForestBonus),
 		noise:             deref32(p.NoisePenalty),
@@ -194,6 +196,12 @@ func (c *preparedEdgeCosts) edgeCost(tags1, tags2 uint64) EdgeCostFactors {
 	use := c.traveller.useOf(tags1, tags2, c.mtb, sf.push)
 	if use == wayClosed {
 		return blockedEdge
+	}
+	if hw == graph.HighwayFerry {
+		if !c.allowFerries {
+			return blockedEdge
+		}
+		return ferryCost(use)
 	}
 	sac, mtb, visibility, blocked := c.difficulty(hw, tags1, tags2)
 	if blocked {

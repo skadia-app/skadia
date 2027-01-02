@@ -22,7 +22,6 @@ type paretoState struct {
 	nodeID uint64 // graph node this state belongs to (set on insertion)
 
 	parentStateID uint32
-	lastWC        uint8
 
 	covForestSum    float32
 	covNoiseSum     float32

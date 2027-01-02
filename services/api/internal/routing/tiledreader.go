@@ -134,7 +134,7 @@ func emitEdge(g *graph.Graph, tileID, at, target, ei uint32, fn func(EdgeView)) 
 		Tags1:      g.EdgeTags1[ei],
 		Tags2:      g.EdgeTags2[ei],
 		ElevHandle: uint64(tileID)<<32 | uint64(ei),
-		DeltaEle:   g.NodeEle[target] - g.NodeEle[at],
+		DeltaEle:   g.Climb(ei, at, target),
 	})
 }
 
@@ -249,22 +249,7 @@ func (r *TiledGraphReader) EdgeElevProfile(handle uint64) ([]int32, []uint16) {
 	if g == nil {
 		return nil, nil
 	}
-
-	elevStart := g.EdgeElevOff[edgeIdx]
-	elevEnd := g.EdgeElevOff[edgeIdx+1]
-	nPoints := elevEnd - elevStart
-
-	elevs := g.EdgeElevProf[elevStart:elevEnd]
-
-	if nPoints <= 1 || len(g.EdgeElevSegDist) == 0 {
-		return elevs, nil
-	}
-
-	// C05: ElevSegDist offset = elevStart - edgeIdx
-	segDistStart := elevStart - edgeIdx
-	segDists := g.EdgeElevSegDist[segDistStart : segDistStart+nPoints-1]
-
-	return elevs, segDists
+	return edgeElevProfile(g, edgeIdx)
 }
 
 func (r *TiledGraphReader) EdgeGeometry(handle uint64) ([]int32, []int32) {

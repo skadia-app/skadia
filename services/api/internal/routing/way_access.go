@@ -31,8 +31,8 @@ const (
 // Customers pass like everybody else: a route cannot know who is one.
 func (t traveller) useOf(tags1, tags2 uint64, mountainBike, unrideable bool) wayUse {
 	highway := graph.DecodeHighway(tags1)
-	// Motorways stay closed whatever their tags say. Ferries are stored without a kind.
-	if highway <= graph.HighwayMotorwayLink {
+	// Motorways stay closed whatever their tags say.
+	if highway == graph.HighwayMotorway || highway == graph.HighwayMotorwayLink {
 		return wayClosed
 	}
 	// On a trunk road the general tag is meant for cars.
@@ -53,6 +53,11 @@ func (t traveller) useOf(tags1, tags2 uint64, mountainBike, unrideable bool) way
 	}
 	if graph.DecodeIsReverse(tags1) && graph.DecodeOneway(tags1) && graph.DecodeOnewayBicycle(tags1) {
 		return wayClosed
+	}
+	// Nobody pushes a bike over the water, so a ferry closed to bikes stays closed
+	// to them where walkers may board.
+	if highway == graph.HighwayFerry {
+		return riding
 	}
 	// The stretch between a route point and the next node does not follow the one-way
 	// direction. On a carriageway of a trunk road that is too dangerous, so one-way

@@ -32,7 +32,6 @@ type nodeState struct {
 	PathState     PathState // hysteresis buffers (ehbu, ehbd int32)
 	LastEdgeDX    float32   // NORMALIZED direction vector from computeTurnCost
 	LastEdgeDY    float32   // unit length for dot-product cosine in next expansion
-	LastWayClass  uint8     // WayClass of last edge (for initialcost tracking)
 	Expanded      bool      // Closed-set flag: prevents re-relaxation after expansion
 }
 
@@ -263,37 +262,17 @@ func findRouteUnified(ctx context.Context, reader GraphReader,
 			penalty := lookupWayPenalty(ev.ElevHandle, reader, cfg.WayPenalties)
 			applyPenaltyToECF(&ecf, penalty)
 
-			// Hysteresis: elevation cost + slope weights
-			var newPathState PathState
-			var elevCost, upWeight, downWeight float32
-
-			if passCoeff > 1.0 {
-				// Pass0 (inadmissible, c>1.0): DeltaEle for speed.
-				// DeltaEle underestimates on hilly terrain (net vs actual elevation work),
-				// but pass1MaxCost compensates with squared Pass0Coefficient margin.
-				hr := propagateHysteresis(ns.PathState, ev.DeltaEle*100, int32(ev.Dist)*10, cfg)
-				newPathState = hr.State
-				elevCost = hr.ElevCost
-				upWeight = hr.UpWeight
-				downWeight = hr.DownWeight
-			} else {
-				// Pass1: full elevation profile (accurate)
-				elevs, segDistsCm := reader.EdgeElevProfile(ev.ElevHandle)
-				if len(segDistsCm) > 0 {
-					hr := propagateHysteresisProfileCm(ns.PathState, elevs, segDistsCm, cfg)
-					newPathState = hr.State
-					elevCost = hr.ElevCost
-					upWeight = hr.UpWeight
-					downWeight = hr.DownWeight
-				} else {
-					// Fallback: no segment distances (degenerate edge or missing profile)
-					hr := propagateHysteresis(ns.PathState, ev.DeltaEle*100, int32(ev.Dist)*10, cfg)
-					newPathState = hr.State
-					elevCost = hr.ElevCost
-					upWeight = hr.UpWeight
-					downWeight = hr.DownWeight
-				}
+			// Hysteresis: elevation cost + slope weights.
+			// Pass0 (inadmissible, c>1.0) takes the net climb for speed. That
+			// underestimates on hilly terrain, but pass1MaxCost compensates with
+			// squared Pass0Coefficient margin. Pass1 follows the full profile.
+			var elevs []int32
+			var segDistsCm []uint16
+			if passCoeff <= 1.0 && ecf.WayClass != wayClassFerry {
+				elevs, segDistsCm = reader.EdgeElevProfile(ev.ElevHandle)
 			}
+			hr := ecf.climb(ns.PathState, ev, elevs, segDistsCm, cfg)
+			newPathState, elevCost, upWeight, downWeight := hr.State, hr.ElevCost, hr.UpWeight, hr.DownWeight
 
 			// Apply penalty to elevation cost as well (penalty > 1.0 check is free).
 			if penalty > 1.0 {
@@ -304,19 +283,6 @@ func findRouteUnified(ctx context.Context, reader GraphReader,
 			cf := ecf.slopeWeighted(upWeight, downWeight)
 			distCost := float32(ev.Dist) / 100.0 * cf // cm -> m
 
-			// Initial cost for a way-class transition.
-			// Approximation: cfg.TurnCost * 2 for any way class change.
-			// Ferry transitions use a separate fixed cost.
-			var initialCost float32
-			if ns.LastWayClass != ecf.WayClass && ns.LastWayClass > 0 {
-				// Ferry transition gets heavier penalty (BRouter: 10km equivalent)
-				if ecf.WayClass == 1 || ns.LastWayClass == 1 {
-					initialCost = 10000
-				} else {
-					initialCost = cfg.TurnCost * 2
-				}
-			}
-
 			// TurnCost — computeTurnCost returns NORMALIZED newDX/newDY
 			// (unit vectors via invLen). We store these normalized values in
 			// nodeState.LastEdgeDX/DY so the dot product cosAngle gives [-1,1].
@@ -324,7 +290,7 @@ func findRouteUnified(ctx context.Context, reader GraphReader,
 				curLon, curLat, ev.TargetLon, ev.TargetLat,
 				ns.LastEdgeDX, ns.LastEdgeDY, cfg.TurnCost, ev.Dist)
 
-			edgeCost := distCost + elevCost + initialCost + turnCost
+			edgeCost := distCost + elevCost + ecf.boardingCost(reader, cfg, entry.NodeID, ev.Target) + turnCost
 			newCost := ns.BestCost + edgeCost
 
 			// elevationCorrection: latent buffer costs for closed-set comparison
@@ -378,7 +344,6 @@ func findRouteUnified(ctx context.Context, reader GraphReader,
 					PathState:     newPathState,
 					LastEdgeDX:    newDX, // normalized from computeTurnCost
 					LastEdgeDY:    newDY, // normalized from computeTurnCost
-					LastWayClass:  ecf.WayClass,
 				}
 				frontier.Push(FrontierEntry{NodeID: ev.Target, Cost: fCost})
 			}
@@ -537,13 +502,13 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 	// Build the full-resolution elevation profile from edge handles.
 	// edgeStartDistM[i]/edgeEndDistM[i] feed buildSegmentsUnified for FromDistM/ToDistM.
 	profile, edgeStartDistM, edgeEndDistM := buildElevationProfile(reader, edgeHandles)
-	totalAscent, totalDescent := climbOf(profile)
 
 	var srcPartM, wholeWaysM, dstPartM float64
 	if nEdges > 0 {
 		wholeWaysM = edgeEndDistM[nEdges-1]
 	}
 	ways := lineWays{firstPoint: edgeCoordStart, tags1: edgeTags1, tags2: edgeTags2, fromM: edgeStartDistM, toM: edgeEndDistM}
+	totalAscent, totalDescent := ways.climbOf(profile)
 
 	// Source-side: insert partial edge geometry from projection point to seed node.
 	// Without this, there's a straight line (Luftlinie) from the projection to the

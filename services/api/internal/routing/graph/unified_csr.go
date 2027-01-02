@@ -234,7 +234,7 @@ func BuildUnifiedCSR(
 				}
 
 				// DeltaEle: elevation difference from source to target (dm)
-				deltaEle := int16(g.NodeEle[target] - g.NodeEle[i])
+				deltaEle := int16(g.Climb(ei, i, target))
 
 				pos := writePos[denseID]
 				csr.Edges[pos] = PrecomputedEdge{

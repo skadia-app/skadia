@@ -133,38 +133,12 @@ func (r *SingleGraphReader) ForEachInEdge(nodeID uint64, fn func(EdgeView)) {
 	if g.RevOffsets == nil { // empty graph
 		return
 	}
-	for ri := g.RevOffsets[localID]; ri < g.RevOffsets[localID+1]; ri++ {
-		srcLocal := g.RevTargets[ri]
-		ei := g.RevEdgeIdx[ri]
-		fn(EdgeView{
-			Target:     MakeGlobalNodeID(r.TileID, srcLocal),
-			TargetLat:  g.NodeLat[srcLocal],
-			TargetLon:  g.NodeLon[srcLocal],
-			Dist:       g.EdgeDist[ei],
-			Tags1:      g.EdgeTags1[ei],
-			Tags2:      g.EdgeTags2[ei],
-			ElevHandle: uint64(r.TileID)<<32 | uint64(ei),
-			DeltaEle:   g.NodeEle[srcLocal] - g.NodeEle[localID],
-		})
-	}
+	emitInEdges(g, r.TileID, localID, fn)
 }
 
 func (r *SingleGraphReader) ForEachEdge(nodeID uint64, fn func(EdgeView)) {
 	_, localID := SplitGlobalNodeID(nodeID)
-	g := r.G
-	for ei := g.Offsets[localID]; ei < g.Offsets[localID+1]; ei++ {
-		target := g.Targets[ei]
-		fn(EdgeView{
-			Target:     MakeGlobalNodeID(r.TileID, target),
-			TargetLat:  g.NodeLat[target],
-			TargetLon:  g.NodeLon[target],
-			Dist:       g.EdgeDist[ei],
-			Tags1:      g.EdgeTags1[ei],
-			Tags2:      g.EdgeTags2[ei],
-			ElevHandle: uint64(r.TileID)<<32 | uint64(ei),
-			DeltaEle:   g.NodeEle[target] - g.NodeEle[localID],
-		})
-	}
+	emitOutEdges(r.G, r.TileID, localID, fn)
 }
 
 func (r *SingleGraphReader) NodeCoord(nodeID uint64) (lat, lon, ele int32) {
@@ -189,23 +163,7 @@ func (r *SingleGraphReader) FindNearestEdge(lat, lon float64, filter func(tags1,
 
 func (r *SingleGraphReader) EdgeElevProfile(handle uint64) ([]int32, []uint16) {
 	_, edgeIdx := SplitGlobalNodeID(handle)
-	g := r.G
-
-	elevStart := g.EdgeElevOff[edgeIdx]
-	elevEnd := g.EdgeElevOff[edgeIdx+1]
-	nPoints := elevEnd - elevStart
-
-	elevs := g.EdgeElevProf[elevStart:elevEnd]
-
-	if nPoints <= 1 || len(g.EdgeElevSegDist) == 0 {
-		return elevs, nil
-	}
-
-	// C05: ElevSegDist offset = elevStart - edgeIdx
-	segDistStart := elevStart - edgeIdx
-	segDists := g.EdgeElevSegDist[segDistStart : segDistStart+nPoints-1]
-
-	return elevs, segDists
+	return edgeElevProfile(r.G, edgeIdx)
 }
 
 func (r *SingleGraphReader) EdgeGeometry(handle uint64) ([]int32, []int32) {

@@ -120,7 +120,7 @@ func findReachable(ctx context.Context, reader GraphReader, src uint64,
 			penalty := lookupWayPenalty(ev.ElevHandle, reader, cfg.WayPenalties)
 			applyPenaltyToECF(&ecf, penalty)
 
-			hr := propagateHysteresis(curState.pathState, ev.DeltaEle*100, int32(ev.Dist)*10, cfg)
+			hr := ecf.climb(curState.pathState, ev, nil, nil, cfg)
 			// Penalty scales elevCost too (critical for alpine avoidance)
 			if penalty > 1.0 {
 				hr.ElevCost *= penalty
@@ -134,16 +134,7 @@ func findReachable(ctx context.Context, reader GraphReader, src uint64,
 				curLon, curLat, ev.TargetLon, ev.TargetLat,
 				curState.lastDX, curState.lastDY, cfg.TurnCost, ev.Dist)
 
-			var initialCost float32
-			if curState.lastWC != ecf.WayClass && curState.lastWC > 0 {
-				if ecf.WayClass == 1 || curState.lastWC == 1 {
-					initialCost = 10000
-				} else {
-					initialCost = cfg.TurnCost * 2
-				}
-			}
-
-			newCost := curState.cost + distCost + hr.ElevCost + initialCost + turnCost
+			newCost := curState.cost + distCost + hr.ElevCost + ecf.boardingCost(reader, cfg, entry.nodeID, ev.Target) + turnCost
 
 			newDist := curState.dist + edgeDistM
 			if !budget.allows(newDist, newCost) {
@@ -185,7 +176,6 @@ func findReachable(ctx context.Context, reader GraphReader, src uint64,
 				handle:          ev.ElevHandle,
 				nodeID:          ev.Target,
 				parentStateID:   entry.stateID,
-				lastWC:          ecf.WayClass,
 				covForestSum:    newCovForest,
 				covNoiseSum:     newCovNoise,
 				covProtectedSum: newCovProtected,

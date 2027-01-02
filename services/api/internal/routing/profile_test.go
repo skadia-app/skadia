@@ -1096,7 +1096,7 @@ func TestRoutingCost_Roadcycling_IgnoresAllVf(t *testing.T) {
 func TestLandmarkClosure_PermissiveFlags(t *testing.T) {
 	cfg := landmarkClosureProfile()
 
-	// All 5 permissive flags MUST be set for A*-admissibility.
+	// All 6 permissive flags MUST be set for A*-admissibility.
 	if cfg.MaxSacScale == nil || *cfg.MaxSacScale < 6 {
 		t.Errorf("MaxSacScale MUST be >= 6 for admissibility; got %v", cfg.MaxSacScale)
 	}
@@ -1111,6 +1111,9 @@ func TestLandmarkClosure_PermissiveFlags(t *testing.T) {
 	}
 	if cfg.AllowUnscaledViaFerrata == nil || !*cfg.AllowUnscaledViaFerrata {
 		t.Errorf("AllowUnscaledViaFerrata MUST be true for admissibility; got %v", cfg.AllowUnscaledViaFerrata)
+	}
+	if cfg.AllowFerries == nil || !*cfg.AllowFerries {
+		t.Errorf("AllowFerries MUST be true for admissibility; got %v", cfg.AllowFerries)
 	}
 }
 

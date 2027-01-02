@@ -78,7 +78,7 @@ type VirtualEndpoint struct {
 // placement (edge projection routing).
 func (r *UnifiedRouter) snapToEdge(lat, lon float64, cfg *CostConfig) (*VirtualEndpoint, error) {
 	proj, ok := r.reader.FindNearestEdge(lat, lon, func(tags1, tags2 uint64) bool {
-		return !cfg.EdgeCost(tags1, tags2).Blocked()
+		return cfg.EdgeCost(tags1, tags2).isPlace()
 	})
 	if !ok {
 		return nil, ErrNoRoute
@@ -122,7 +122,7 @@ func (r *UnifiedRouter) costOfPart(ve *VirtualEndpoint, end uint64, endEleDm int
 	return toPlace, nodeState{
 		BestCost: fromPlace, EffectiveCost: effective, FrontierCost: effective,
 		PathState: state, LastEdgeDX: dx, LastEdgeDY: dy,
-		LastWayClass: ecf.WayClass, EdgeHandle: proj.EdgeHandle, EdgeTags1: proj.EdgeTags1,
+		EdgeHandle: proj.EdgeHandle, EdgeTags1: proj.EdgeTags1,
 		Parent: noParent,
 	}
 }
@@ -726,7 +726,7 @@ func (r *UnifiedRouter) nodeHasUsableEdge(nodeID uint64, cfg *CostConfig) bool {
 		if usable {
 			return
 		}
-		if !cfg.EdgeCost(ev.Tags1, ev.Tags2).Blocked() {
+		if cfg.EdgeCost(ev.Tags1, ev.Tags2).isPlace() {
 			usable = true
 		}
 	})

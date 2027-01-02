@@ -119,6 +119,10 @@ func LoadBuiltinProfiles(dir string) (int, error) {
 			builtinErrors = append(builtinErrors, fmt.Sprintf("%s: incomplete: %v", name, err))
 			continue
 		}
+		// Profile files from before this setting do not have it.
+		if cfg.AllowFerries == nil {
+			cfg.AllowFerries = new(true)
+		}
 		filtered[name] = cfg
 	}
 
