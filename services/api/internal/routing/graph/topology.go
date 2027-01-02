@@ -119,7 +119,8 @@ func (vd *VertexDegree) Compact() {
 		vd.sortedNodes = append(vd.sortedNodes, key)
 	}
 	for key, count := range vd.counts {
-		if count >= 2 {
+		// An endpoint is a node already, also where two ways pass through it.
+		if count >= 2 && !vd.endpoints[key] {
 			vd.sortedNodes = append(vd.sortedNodes, key)
 		}
 	}

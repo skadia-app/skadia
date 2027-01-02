@@ -115,3 +115,18 @@ func TestBuildTopologyReverseOneway(t *testing.T) {
 			result.Edges[0].From, result.Edges[0].To, fromID, toID)
 	}
 }
+
+// Two ways pass through the place where a third one ends. It has to become one
+// node: a second one would have no ways at all.
+func TestVertexDegreeListsEveryNodeOnce(t *testing.T) {
+	t.Parallel()
+	junction := Coord{Lat: 1, Lon: 1}
+	vd := NewVertexDegree()
+	vd.AddWay([]Coord{{Lat: 0, Lon: 1}, junction, {Lat: 2, Lon: 1}})
+	vd.AddWay([]Coord{{Lat: 1, Lon: 0}, junction, {Lat: 1, Lon: 2}})
+	vd.AddWay([]Coord{junction, {Lat: 2, Lon: 2}})
+	vd.Compact()
+	if got := vd.NetworkNodeCount(); got != 6 {
+		t.Errorf("nodes = %d, want 6", got)
+	}
+}
