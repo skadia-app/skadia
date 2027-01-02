@@ -589,24 +589,23 @@ func TestBoundWriteWithKeyAndTake(t *testing.T) {
 }
 
 // The last look at the rights, right before the change is saved, is at those
-// of the access that asked for it, also when the assistant still has them.
+// of the access that asked for it, also when another one still has them.
 func TestBoundWriteLastCheckOfItsAccess(t *testing.T) {
 	for name, revoke := range map[string]bool{"kept": false, "taken back": true} {
 		t.Run(name, func(t *testing.T) {
 			p := newBoundProcesses(t)
-			program := agent.ExternalAccess(uuid.NewString())
 			allowed := defaultSettings(boundSample)
-			settings := map[agent.AccessRef]agent.AccessSettings{program: allowed, agent.Assistant(): allowed}
+			settings := map[agent.AccessRef]agent.AccessSettings{agent.ExternalAccess(uuid.NewString()): allowed, agent.Assistant(): allowed}
 			p.a.Deps.Access = accessesWith(settings)
 			tool, _ := p.a.Registry.Get(boundSample)
 			tool.Bound.Take = func(context.Context, *database.DB, pgx.Tx, string, json.RawMessage) ([]byte, error) {
 				if revoke {
-					settings[program] = defaultSettings()
+					settings[agent.Assistant()] = defaultSettings()
 				}
 				return nil, nil
 			}
 			req := p.call("call")
-			action, err := p.a.prepareAction(p.ctx(t.Context()), ConfirmableActionRequest{UserID: req.UserID, SessionID: req.SessionID, ToolCallID: "call", ToolName: req.ToolName, Args: req.Args, Caller: CallerContext{Access: program}}, true)
+			action, err := p.a.prepareAction(p.ctx(t.Context()), ConfirmableActionRequest{UserID: req.UserID, SessionID: req.SessionID, ToolCallID: "call", ToolName: req.ToolName, Args: req.Args, Caller: CallerContext{Access: agent.Assistant()}}, true)
 			if err != nil {
 				t.Fatal(err)
 			}

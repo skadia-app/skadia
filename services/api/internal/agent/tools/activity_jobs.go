@@ -111,6 +111,9 @@ type ruleReservation struct {
 	total            int64
 }
 
+// ErrRuleApplyRunning reports that an earlier run of a rule has not ended yet.
+var ErrRuleApplyRunning = errors.New("rule apply already running")
+
 func (r *ruleReservation) reserve(ctx context.Context, db *database.DB, tx pgx.Tx, owner string) error {
 	if r == nil {
 		return nil
@@ -120,7 +123,7 @@ func (r *ruleReservation) reserve(ctx context.Context, db *database.DB, tx pgx.T
 		return err
 	}
 	if !created {
-		return fmt.Errorf("rule apply already running: %s", id)
+		return fmt.Errorf("%w: %s", ErrRuleApplyRunning, id)
 	}
 	if id != r.id {
 		return errors.New("unexpected rule application identifier")

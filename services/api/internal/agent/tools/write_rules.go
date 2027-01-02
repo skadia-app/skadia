@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
@@ -142,9 +143,10 @@ func CreateAutomationRuleTool() *Tool {
 		ForeignText:          ForeignTextNone,
 		Impact:               impactBroadSingle,
 		Description:          "Create an automation rule after user confirmation.",
+		ExternalDescription:  "Create a rule that changes activities automatically. It takes effect at once for activities that are added from now on. The user has to approve it in Skadia first if apply_retroactively is set or if it has a sensitive action such as a webhook. Test the draft with dry_run_rule.",
 		InputSchema:          createAutomationRuleInputSchema,
 		Permission:           PermissionWriteSafe,
-		ExternalWrite:        ExternalWritePolicy{Unavailable: "external accesses have no write grants"},
+		ExternalWrite:        ExternalWritePolicy{Mode: ExternalDirect, MayNeedApproval: true},
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
@@ -164,9 +166,10 @@ func UpdateAutomationRuleTool() *Tool {
 		ForeignText:          ForeignTextNone,
 		Impact:               impactBroadSingle,
 		Description:          "Update an automation rule after user confirmation.",
+		ExternalDescription:  "Change one of the user's automation rules. The change takes effect at once, and fields that are not named stay as they are. The user has to approve it in Skadia first if the rule also applies to older activities or has a sensitive action such as a webhook.",
 		InputSchema:          updateAutomationRuleInputSchema,
 		Permission:           PermissionWriteSafe,
-		ExternalWrite:        ExternalWritePolicy{Unavailable: "external accesses have no write grants"},
+		ExternalWrite:        ExternalWritePolicy{Mode: ExternalDirect, MayNeedApproval: true},
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
@@ -185,9 +188,10 @@ func DeleteAutomationRuleTool() *Tool {
 		ForeignText:          ForeignTextNone,
 		Impact:               impactSingle,
 		Description:          "Delete an automation rule after user confirmation.",
+		ExternalDescription:  "Ask the user to let one of their automation rules be deleted. Nothing changes until the user approves it in Skadia. To stop a rule at once, use disable_automation_rule.",
 		InputSchema:          ruleIDInputSchema,
 		Permission:           PermissionWriteDestructive,
-		ExternalWrite:        ExternalWritePolicy{Unavailable: "external accesses have no write grants"},
+		ExternalWrite:        ExternalWritePolicy{Mode: ExternalApproval},
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
@@ -199,11 +203,16 @@ func DeleteAutomationRuleTool() *Tool {
 }
 
 func EnableAutomationRuleTool() *Tool {
-	return toggleAutomationRuleTool("enable_automation_rule", "Enable an automation rule after user confirmation.", impactBroadSingle, true)
+	tool := toggleAutomationRuleTool("enable_automation_rule", "Enable an automation rule after user confirmation.", impactBroadSingle, true)
+	tool.ExternalWrite.MayNeedApproval = true
+	tool.ExternalDescription = "Switch one of the user's automation rules on. The change takes effect at once. The user has to approve it in Skadia first if the rule also applies to older activities or has a sensitive action such as a webhook."
+	return tool
 }
 
 func DisableAutomationRuleTool() *Tool {
-	return toggleAutomationRuleTool("disable_automation_rule", "Disable an automation rule after user confirmation.", impactSingle, false)
+	tool := toggleAutomationRuleTool("disable_automation_rule", "Disable an automation rule after user confirmation.", impactSingle, false)
+	tool.ExternalDescription = "Switch one of the user's automation rules off. The change takes effect at once, and the rule stays stored."
+	return tool
 }
 
 func toggleAutomationRuleTool(name, description string, impact Impact, active bool) *Tool {
@@ -217,7 +226,7 @@ func toggleAutomationRuleTool(name, description string, impact Impact, active bo
 		Description:          description,
 		InputSchema:          ruleIDInputSchema,
 		Permission:           PermissionWriteSafe,
-		ExternalWrite:        ExternalWritePolicy{Unavailable: "external accesses have no write grants"},
+		ExternalWrite:        ExternalWritePolicy{Mode: ExternalDirect},
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
@@ -326,11 +335,23 @@ func prepareRuleCreate(ctx context.Context, deps *Deps, userID string, args json
 	if err != nil {
 		return nil, err
 	}
+	preview.ReachesOlder = automation.ReachesOlderActivities(candidate)
 	return &PreparedWrite{
 		Summary:       fmt.Sprintf("Create new automation rule '%s' (trigger: %s)", create.Name, create.TriggerEvent),
 		SummaryParams: map[string]any{"rule": create.Name, "trigger": create.TriggerEvent},
 		Preview:       preview, Args: pinned, RequireManualConfirm: len(preview.SensitiveActions) > 0,
+		ExternalScopes: ruleScopes(candidate), ExternalApproval: preview.ReachesOlder,
 	}, nil
+}
+
+// ruleScopes are the areas a program must be able to read, next to those of its
+// tool, before a rule acts for it. A rule can carry the name of the gear into a
+// title, or tell by a tag which gear was used.
+func ruleScopes(rule model.AutomationRule) []agent.ReadScope {
+	if rules.NeedsGear(rule) {
+		return []agent.ReadScope{agent.ScopeGear}
+	}
+	return nil
 }
 
 func ruleFromCreate(create *model.AutomationRuleCreate) model.AutomationRule {
@@ -388,6 +409,9 @@ func prepareRuleEdit(active *bool) rulePreparation {
 			}
 			payload = in
 		}
+		if err := checkRuleEdit(ctx, deps, userID, *current, candidate, in.Fields); err != nil {
+			return nil, err
+		}
 		pinned, err := json.Marshal(payload)
 		if err != nil {
 			return nil, err
@@ -396,7 +420,14 @@ func prepareRuleEdit(active *bool) rulePreparation {
 		if err != nil {
 			return nil, err
 		}
-		out := &PreparedWrite{Args: pinned, SummaryParams: map[string]any{"rule": current.Name}, Preview: preview, RequireManualConfirm: (active == nil || *active) && len(preview.SensitiveActions) > 0}
+		out := &PreparedWrite{Args: pinned, SummaryParams: map[string]any{"rule": current.Name}, Preview: preview}
+		// Switching a rule off takes effects away and never waits.
+		if active == nil || *active {
+			out.RequireManualConfirm = len(preview.SensitiveActions) > 0
+			// Storing it is then a change of many activities.
+			preview.ReachesOlder = automation.ReachesOlderActivities(candidate)
+			out.ExternalScopes, out.ExternalApproval = slices.Concat(ruleScopes(*current), ruleScopes(candidate)), preview.ReachesOlder
+		}
 		if active == nil {
 			fields := strings.Join(updateAutomationRuleFieldNames(in), ", ")
 			out.Summary = fmt.Sprintf("Update rule '%s': %s", current.Name, fields)
@@ -410,6 +441,18 @@ func prepareRuleEdit(active *bool) rulePreparation {
 	}
 }
 
+const protectedDeleteRule = agent.ToolInputError("System rules cannot be deleted")
+
+// checkRuleEdit refuses what storing the edit would refuse, before anybody is
+// asked to confirm it.
+func checkRuleEdit(ctx context.Context, deps *Deps, userID string, current, candidate model.AutomationRule, update model.AutomationRuleUpdate) error {
+	return withReadonlyUserTx(ctx, deps, userID, func(tx pgx.Tx) error {
+		return database.CheckRuleEdit(ctx, tx, userID, current, &update, rules.SportTaxonomyRuleJSON{
+			Conditions: candidate.Conditions, ConditionGroups: candidate.ConditionGroups, Actions: candidate.Actions, Branches: candidate.Branches,
+		})
+	})
+}
+
 func prepareRuleDelete(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (*PreparedWrite, error) {
 	in, err := decodeAutomationRuleIDArgs(args)
 	if err != nil {
@@ -418,6 +461,9 @@ func prepareRuleDelete(ctx context.Context, deps *Deps, userID string, args json
 	rule, err := ownedAutomationRule(ctx, deps, userID, in.RuleID)
 	if err != nil {
 		return nil, err
+	}
+	if rule.IsSystem {
+		return nil, protectedDeleteRule
 	}
 	in.ExpectedVersion = &rule.Version
 	pinned, err := json.Marshal(in)
@@ -504,7 +550,7 @@ func normalizeAutomationRuleCreate(create *model.AutomationRuleCreate, tagCodes 
 		Actions:         create.Actions,
 	})
 	if err != nil {
-		return err
+		return rules.MarkSportTaxonomyValidationError(err)
 	}
 	candidate := model.AutomationRule{Conditions: rewritten.Conditions, ConditionGroups: rewritten.ConditionGroups, ConditionsLogic: create.ConditionsLogic, Actions: rewritten.Actions, Branches: rewritten.Branches, TriggerEvent: create.TriggerEvent}
 	if err = rules.NormalizeRule(&candidate, tagCodes); err != nil {
@@ -537,7 +583,7 @@ func prepareCandidateRule(current model.AutomationRule, u model.AutomationRuleUp
 		return current, nil
 	}
 	if err := rules.RewriteSportTaxonomyUpdate(&u, current.ConditionsLogic); err != nil {
-		return current, err
+		return current, rules.MarkSportTaxonomyValidationError(err)
 	}
 	if u.TriggerEvent != nil {
 		current.TriggerEvent = *u.TriggerEvent

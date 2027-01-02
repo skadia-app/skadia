@@ -169,6 +169,10 @@ func resolveSchemaInputPath(schema *jsonschema.Schema, location []string) ([]str
 	var path []string
 	var inArray bool
 	for _, seg := range location {
+		// A reference can name another one.
+		for hops := 0; cur != nil && cur.Ref != nil && hops < 16; hops++ {
+			cur = cur.Ref
+		}
 		if cur == nil {
 			break
 		}

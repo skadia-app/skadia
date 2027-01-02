@@ -65,9 +65,10 @@ func MergeTagsTool() *Tool {
 		// Moves every assignment of the source tag and deletes it.
 		Impact:               Impact{Objects: ObjectsMany},
 		Description:          "Merge one user-owned tag into another after user confirmation.",
+		ExternalDescription:  "Ask the user to let one of their tags be merged into another. Nothing changes until the user approves it in Skadia. The source tag is then deleted.",
 		InputSchema:          json.RawMessage(`{"type":"object","required":["source_tag_id","target_tag_id"],"properties":{"source_tag_id":{"type":"string","format":"uuid"},"target_tag_id":{"type":"string","format":"uuid"}},"additionalProperties":false}`),
 		Permission:           PermissionWriteDestructive,
-		ExternalWrite:        ExternalWritePolicy{Unavailable: "external accesses have no write grants"},
+		ExternalWrite:        ExternalWritePolicy{Mode: ExternalApproval},
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
@@ -88,9 +89,10 @@ func ApplyAutomationRuleRetroactivelyTool() *Tool {
 		// Follows a dry run.
 		Requires:             []string{"dry_run_rule"},
 		Description:          "Apply one existing automation rule to the current user's activities in a background job after confirmation. Values set by hand and removed tags stay as they are. Optionally filter by sport_type, from and to (date or RFC3339).",
+		ExternalDescription:  "Ask the user to let a stored rule run over their existing activities. Nothing changes until the user approves it in Skadia. Then a background job runs, and the result names its job_id. Values set by hand and removed tags stay as they are. Optionally filter by sport_type, from and to (date or RFC3339).",
 		InputSchema:          json.RawMessage(`{"type":"object","required":["rule_id"],"properties":{"rule_id":{"type":"string","format":"uuid"},"expected_version":{"type":"integer","minimum":1},"from":{"type":"string"},"to":{"type":"string"},"sport_type":{"type":"string"}},"additionalProperties":false}`),
 		Permission:           PermissionWriteSafe,
-		ExternalWrite:        ExternalWritePolicy{Unavailable: "external accesses have no write grants"},
+		ExternalWrite:        ExternalWritePolicy{Mode: ExternalApproval},
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
@@ -279,6 +281,8 @@ func executeMergeTags(ctx context.Context, deps *WriteExecutionDeps, userID stri
 	return map[string]any{"status": "ok", "target_tag_id": res.Tag.ID, "source_tag_id": args.SourceTagID}, nil
 }
 
+var errRuleNotApplicable = errors.New("automation rule cannot be applied to activities")
+
 func prepareApplyAutomationRuleRetroactively(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (*PreparedWrite, error) {
 	var args applyAutomationRuleRetroArgs
 	if err := json.Unmarshal(raw, &args); err != nil {
@@ -289,7 +293,7 @@ func prepareApplyAutomationRuleRetroactively(ctx context.Context, deps *Deps, us
 		return nil, err
 	}
 	if !automation.CanApplyManually(*rule) {
-		return nil, fmt.Errorf("automation rule cannot be applied to activities")
+		return nil, errRuleNotApplicable
 	}
 	filter, err := database.ParseActivityRuleFilter(args.From, args.To, args.SportType)
 	if err != nil {
@@ -315,7 +319,7 @@ func prepareApplyAutomationRuleRetroactively(ctx context.Context, deps *Deps, us
 	}
 	return &PreparedWrite{
 		Summary:       fmt.Sprintf("Apply rule '%s' retroactively to %d activities", rule.Name, count),
-		SummaryParams: map[string]any{"rule": rule.Name}, Preview: preview, Args: pinned,
+		SummaryParams: map[string]any{"rule": rule.Name}, Preview: preview, Args: pinned, ExternalScopes: ruleScopes(*rule),
 	}, nil
 }
 
@@ -333,7 +337,7 @@ func executeApplyAutomationRuleRetroactively(ctx context.Context, deps *WriteExe
 		return nil, err
 	}
 	if !automation.CanApplyManually(*rule) {
-		return nil, fmt.Errorf("automation rule cannot be applied to activities")
+		return nil, errRuleNotApplicable
 	}
 	activityIDs, _, err := database.ListActivityIDsForUserFiltered(ctx, deps.Tx, userID, filter, 0)
 	if err != nil {
@@ -343,7 +347,13 @@ func executeApplyAutomationRuleRetroactively(ctx context.Context, deps *WriteExe
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"status": "started", "job_id": jobID, "activity_count": len(activityIDs)}, nil
+	result := map[string]any{"status": "started", "job_id": jobID, "activity_count": len(activityIDs)}
+	if agent.AccessFrom(ctx).IsExternal() {
+		// A stored job has not started yet. How many activities there are, the
+		// person who approved it has seen.
+		result = map[string]any{"status": "accepted", "job_id": jobID}
+	}
+	return result, nil
 }
 
 func summarizeStartRecomputeActivities(_ context.Context, _ *Deps, _ string, raw json.RawMessage) (WriteSummary, error) {

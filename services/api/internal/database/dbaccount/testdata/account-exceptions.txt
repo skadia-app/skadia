@@ -133,6 +133,7 @@ internal/osm/pipeline.go *Pipeline.RunPerRegion:background # The drop of the sta
 
 # Helpers that run with the context of their caller and are joined by it
 internal/agent/eval/execution.go *Runner.execute:start # Reports progress while the run goes on; the function waits for it and it does no database work.
+internal/agent/mcpserver/server.go inPlace:go # Runs the call with the context of its request, which names the account; the function waits for it or for that context.
 internal/agent/streaming.go WriteConfirmation:go # Runs the write of its caller, which closes over the caller's context; the function waits for the result.
 internal/agent/streaming.go WriteConfirmation:start # Runs the write of its caller, which closes over the caller's context; the turn waits for it.
 internal/agent/tools/gateway.go runWithTimeout:go # Runs the tool with the context of the call; the function waits for it or for that context.
@@ -184,6 +185,7 @@ internal/shadowfs/backend_s3.go *S3Backend.WriteStream:background # Aborts its u
 
 # Timers that only cancel a context or release memory
 internal/agent/llmstate/lease.go *Lease.maintain:timer # Watchdog that cancels the run of the lease.
+internal/agent/mcpserver/server.go inPlace:timer # Logs a call that still runs after its time; no database work.
 internal/database/segment_results.go *DB.refreshSegmentResults:timer # Grace period before it cancels its own context.
 internal/offlinemap/upstream.go *resumingBody.open:timer # Cancels a stalled download.
 internal/osm/coverage/diskreader.go *DiskCoverageReader.retire:timer # Releases a replaced reader from memory.

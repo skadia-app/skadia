@@ -63,7 +63,24 @@ type healthStatement struct {
 	check        string
 	checkPartial string
 	partial      string
-	assigned     string // all columns but the key
+	// The two writes for values that a program outside of Skadia sends.
+	programUpsert  string
+	programPartial string
+	assigned       string // all columns but the key
+}
+
+func (s healthStatement) upsertFor(o *model.HealthOrigin) string {
+	if o.ByProgram {
+		return s.programUpsert
+	}
+	return s.upsert
+}
+
+func (s healthStatement) partialFor(o *model.HealthOrigin) string {
+	if o.ByProgram {
+		return s.programPartial
+	}
+	return s.partial
 }
 
 func newHealthStatement(table, columns string) healthStatement {
@@ -73,6 +90,10 @@ func newHealthStatement(table, columns string) healthStatement {
 	merge := func(candidate string) string {
 		return fmt.Sprintf(`(%s) = (SELECT %s FROM jsonb_populate_record(NULL::%s,
     merge_health_metrics(to_jsonb(current_row), %s)) AS merged)`, assignments, assignments, table, candidate)
+	}
+	// Runs on the locked row, so nothing can be stored between check and change.
+	allowed := func(candidate string) string {
+		return fmt.Sprintf("health_program_entry(to_jsonb(current_row), %s)", candidate)
 	}
 	// The detour gives submitted values the types, and thereby the precision
 	// and notation, of the columns they are compared with.
@@ -96,17 +117,25 @@ func newHealthStatement(table, columns string) healthStatement {
 `, table, list, sqlParameters(1, len(fields)))
 	candidate := fmt.Sprintf(`jsonb_populate_record(NULL::%s,
     (SELECT merge_health_metrics('{}', to_jsonb(input)) FROM input))`, table)
+	upsert := func(merge string) string {
+		return input + fmt.Sprintf(` INSERT INTO %s AS current_row (%s)
+ SELECT %s FROM %s
+ ON CONFLICT (user_id,%s) DO UPDATE SET %s`, table, list, list, candidate, fields[1], merge) + returning("(SELECT to_jsonb(input) FROM input)")
+	}
+	partial := func(merge string) string {
+		return fmt.Sprintf("UPDATE %s AS current_row SET %s WHERE user_id=$1 AND %s=$2", table, merge, fields[1]) + returning(patch)
+	}
 	return healthStatement{
 		table:    table,
 		assigned: assignments,
 		check: input + fmt.Sprintf(`SELECT CASE WHEN stored.user_id IS NULL THEN proposed.user_id IS NOT NULL
             ELSE merge_health_metrics(to_jsonb(stored), to_jsonb(proposed)) IS NOT NULL END
           FROM %s proposed LEFT JOIN %s stored USING (user_id, %s)`, candidate, table, fields[1]),
-		checkPartial: "SELECT merge_health_metrics($1::jsonb, " + typedPatch("$2") + ") IS NOT NULL",
-		upsert: input + fmt.Sprintf(` INSERT INTO %s AS current_row (%s)
- SELECT %s FROM %s
- ON CONFLICT (user_id,%s) DO UPDATE SET %s`, table, list, list, candidate, fields[1], merge("to_jsonb(EXCLUDED)")) + returning("(SELECT to_jsonb(input) FROM input)"),
-		partial: fmt.Sprintf("UPDATE %s AS current_row SET %s WHERE user_id=$1 AND %s=$2", table, merge(patch), fields[1]) + returning(patch),
+		checkPartial:   "SELECT merge_health_metrics($1::jsonb, " + typedPatch("$2") + ") IS NOT NULL",
+		upsert:         upsert(merge("to_jsonb(EXCLUDED)")),
+		partial:        partial(merge(patch)),
+		programUpsert:  upsert(merge(allowed("to_jsonb(EXCLUDED)"))),
+		programPartial: partial(merge(allowed(patch))),
 	}
 }
 
@@ -195,7 +224,7 @@ func writePartialSleep(ctx context.Context, tx pgx.Tx, s *model.HealthSleep) err
 	if err != nil {
 		return err
 	}
-	return writeHealth(ctx, tx, sleepStatement.partial, s.SourceType, &s.Origin, s, s.UserID, s.CalendarDate, patch)
+	return writeHealth(ctx, tx, sleepStatement.partialFor(&s.Origin), s.SourceType, &s.Origin, s, s.UserID, s.CalendarDate, patch)
 }
 
 // withOrigin completes the JSON form of a row that moves into another one.

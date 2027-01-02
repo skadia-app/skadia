@@ -12,8 +12,19 @@ import (
 // last.
 func instructions(overview tools.AccessOverview) string {
 	var b strings.Builder
-	b.WriteString("Skadia is the user's own log of outdoor sports and training, with activities, health values, gear, photos, saved routes and route planning. " +
-		"This access can only read: nothing can be created, changed or deleted through it. The user does that in Skadia.\n\n")
+	b.WriteString("Skadia is the user's own log of outdoor sports and training, with activities, health values, gear, photos, saved routes and route planning. ")
+	if len(overview.Changeable) == 0 {
+		b.WriteString("This access can only read: nothing can be created, changed or deleted through it. The user does that in Skadia.\n\n")
+	} else {
+		names := make([]string, len(overview.Changeable))
+		for i, area := range overview.Changeable {
+			names[i] = string(area)
+		}
+		b.WriteString("This access can read, and change data in: " + strings.Join(names, ", ") + ".\n" +
+			"- Give every change its own request_id. After an unclear answer repeat the call with the same one.\n" +
+			"- Only the user approves, in Skadia. Until then a pending change has done nothing.\n" +
+			"- A new rule applies to future activities, for older ones the user has to approve. dry_run_rule shows what a rule does.\n\n")
+	}
 	b.WriteString("Today is " + overview.Today.Format("Monday, 2006-01-02") + " in the user's time zone, " + overview.Zone + ". Dates are YYYY-MM-DD.\n\n")
 	b.WriteString("Field names end with their unit: _m metres, _km kilometres, _kmh km/h, _s seconds, _kg kilograms. " +
 		"Speeds in _ms are metres per second, all other values in _ms are milliseconds.\n\n")

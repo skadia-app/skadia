@@ -365,7 +365,8 @@ func TestExternalAgentsNeedTheKeyOfAnAccess(t *testing.T) {
 	}
 }
 
-// No request leads to a change, and none leaves a confirmation behind.
+// Without an area to change no request leads to a change, and none leaves a
+// confirmation behind.
 func TestExternalAgentsChangeNothing(t *testing.T) {
 	withTools(t, func(t *testing.T, s *agentServer) {
 		user := s.user(false)
@@ -376,7 +377,7 @@ func TestExternalAgentsChangeNothing(t *testing.T) {
 			}
 		}
 		access := s.access(user, all...)
-		// Even rights that somebody stores by hand open no change.
+		// The rights of the assistant open no change either.
 		s.want(http.StatusOK, "", user.token, http.MethodPut, "/agent/accesses/assistant", `{"read_scopes":["gear","tags"],"write_enabled":true,"allowed_write_tools":["create_gear","create_tag"]}`)
 		offered := s.offer(access.Key).tools()
 		reg := agenttools.NewRegistry()
@@ -391,9 +392,9 @@ func TestExternalAgentsChangeNothing(t *testing.T) {
 			if slices.Contains(offered, tool.Name) {
 				t.Errorf("the list offers %s", tool.Name)
 			}
-			got := s.use(access.Key, tool.Name, `{"name":"Synthetic","type":"bike"}`)
+			got := s.use(access.Key, tool.Name, `{"request_id":"synthetic:01","name":"Synthetic","type":"bike"}`)
 			if got.status != http.StatusOK || got.Error != nil || !got.Result.IsError ||
-				!strings.Contains(got.text(), "cannot make this change") && !strings.Contains(got.text(), "not available for this access") {
+				!strings.Contains(got.text(), "cannot make this change") && !strings.Contains(got.text(), "not available for this access") && !strings.Contains(got.text(), "may not change this area") {
 				t.Errorf("%s: %d %s", tool.Name, got.status, got.raw)
 			}
 		}

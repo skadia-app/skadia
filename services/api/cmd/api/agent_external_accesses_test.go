@@ -31,13 +31,15 @@ type accessServer struct {
 type accessUser struct{ id, token string }
 
 type externalAccess struct {
-	ID         string     `json:"id"`
-	Name       string     `json:"name"`
-	ReadScopes []string   `json:"read_scopes"`
-	Status     string     `json:"status"`
-	KeyPrefix  string     `json:"key_prefix"`
-	ExpiresAt  *time.Time `json:"expires_at"`
-	LastUsedAt *time.Time `json:"last_used_at"`
+	ID          string     `json:"id"`
+	Name        string     `json:"name"`
+	ReadScopes  []string   `json:"read_scopes"`
+	WriteScopes []string   `json:"write_scopes"`
+	Version     string     `json:"version"`
+	Status      string     `json:"status"`
+	KeyPrefix   string     `json:"key_prefix"`
+	ExpiresAt   *time.Time `json:"expires_at"`
+	LastUsedAt  *time.Time `json:"last_used_at"`
 }
 
 type issuedAccess struct {
@@ -301,6 +303,7 @@ func TestExternalAccessRejectsInvalidRequests(t *testing.T) {
 			s.want(http.StatusBadRequest, "invalid_expiry", other.token, http.MethodPost, "/agent/accesses/"+mine.Access.ID+"/key", body)
 		}
 		s.want(http.StatusBadRequest, "write_rights_unsupported", other.token, http.MethodPost, "/agent/accesses/"+mine.Access.ID+"/key", `{"expires_in_days":1,"write_enabled":true}`)
+		s.want(http.StatusBadRequest, "invalid_write_scopes", other.token, http.MethodPost, "/agent/accesses/"+mine.Access.ID+"/key", `{"expires_in_days":1,"write_scopes":["gear"]}`)
 		if got := s.list(user); len(got) != 1 || got[0].Name != "Bike agent" || !s.valid(mine.Key) {
 			t.Errorf("a refused request changed %+v", got)
 		}

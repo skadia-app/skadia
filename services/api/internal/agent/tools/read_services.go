@@ -14,6 +14,8 @@ type readServices struct {
 	peekWeather, consumeWeather func() map[string]any
 	places                      placeQuota
 	references                  routeReferences
+	// changes returns the changes of the calling program.
+	changes func(requestID string) ([]OperationStatus, error)
 }
 
 type placeQuota struct {

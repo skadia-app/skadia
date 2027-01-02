@@ -9,12 +9,15 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
@@ -28,7 +31,17 @@ type fakeCore struct {
 	visible  []agent.ToolInfo
 	err      error
 	read     func(ctx context.Context, req tools.ReadRequest) (tools.ReadOutcome, error)
+	change   func(ctx context.Context, req tools.OperationRequest) (agent.ToolRuntimeResult, error)
 	touched  atomic.Int32
+}
+
+func (f *fakeCore) HasTool(tool string) bool { return !strings.HasPrefix(tool, "private") }
+
+func (f *fakeCore) IsChange(tool string) bool { return strings.HasPrefix(tool, "change") }
+
+func (f *fakeCore) Change(ctx context.Context, req tools.OperationRequest) (agent.ToolRuntimeResult, error) {
+	f.touched.Add(1)
+	return f.change(ctx, req)
 }
 
 func (f *fakeCore) Overview(context.Context, string, agent.AccessRef) (tools.AccessOverview, error) {
@@ -101,11 +114,23 @@ func signedIn(ctx context.Context, user, access string) context.Context {
 	return context.WithValue(context.WithValue(ctx, middleware.UserIDKey, user), middleware.APIKeyAccessIDKey, access)
 }
 
+type listedTool struct {
+	Name, Description string
+	InputSchema       struct {
+		Properties map[string]struct{ Pattern string }
+		Required   []string
+	}
+	Annotations struct {
+		ReadOnlyHint, IdempotentHint bool
+		DestructiveHint              *bool
+	}
+}
+
 type reply struct {
 	status int
 	raw    string
 	Result struct {
-		Tools        []struct{ Name, Description string }
+		Tools        []listedTool
 		CacheScope   string
 		Instructions string
 		Capabilities map[string]any
@@ -140,22 +165,33 @@ func serve(t *testing.T, s *Server, r *http.Request) (got reply) {
 
 func call(tool string) string { return `{"name":"` + tool + `","arguments":{}}` }
 
-// Every protocol version gets the tools of the core and nothing that changes
-// anything, and no shared cache may keep the list.
+// Every protocol version gets the tools of the core, and a change needs its
+// own ID. No shared cache may keep the list.
 func TestListAndIntroduction(t *testing.T) {
 	core := &fakeCore{
 		overview: tools.AccessOverview{Today: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Zone: "Europe/Vienna", Disabled: []agent.ReadScope{agent.ScopeHealth}},
 		visible: []agent.ToolInfo{
 			{Name: "query_things", Definition: llmwire.ToolDefinition{Name: "query_things", Description: "Lists things.", InputSchema: json.RawMessage(`{"type":"object","properties":{"ids":{"type":"array","maxItems":5000}}}`)}},
-			{Name: "change_things", Write: true},
+			{Name: "change_things", Write: true, Destructive: true, Definition: llmwire.ToolDefinition{Name: "change_things", InputSchema: json.RawMessage(`{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}`)}},
+			{Name: "change_more", Write: true, Definition: llmwire.ToolDefinition{Name: "change_more", InputSchema: json.RawMessage(`{"type":"object","properties":{}}`)}},
 		},
 	}
 	s := New(core, 8)
 	ctx := signedIn(t.Context(), "user", "access")
 	for _, version := range protocols {
 		got := serve(t, s, request(ctx, version, "tools/list", ""))
-		if got.status != http.StatusOK || len(got.Result.Tools) != 1 || got.Result.Tools[0].Name != "query_things" || got.Result.Tools[0].Description != "Lists things." {
-			t.Errorf("%q: list = %d %s", version, got.status, got.raw)
+		if got.status != http.StatusOK || len(got.Result.Tools) != 3 || got.Result.Tools[0].Name != "query_things" || got.Result.Tools[0].Description != "Lists things." {
+			t.Fatalf("%q: list = %d %s", version, got.status, got.raw)
+		}
+		for i, required := range [][]string{nil, {"request_id", "name"}, {"request_id"}} {
+			tool := got.Result.Tools[i]
+			write, destructive := i > 0, i == 1
+			if _, has := tool.InputSchema.Properties["request_id"]; has != write || !slices.Equal(tool.InputSchema.Required, required) {
+				t.Errorf("%q: arguments of %s = %+v", version, tool.Name, tool.InputSchema)
+			}
+			if hints := tool.Annotations; hints.ReadOnlyHint == write || hints.IdempotentHint != write || (hints.DestructiveHint != nil) != write || write && *hints.DestructiveHint != destructive {
+				t.Errorf("%q: hints of %s = %+v", version, tool.Name, hints)
+			}
 		}
 		if got.Result.CacheScope != "private" || strings.Contains(got.raw, "5000") || !strings.Contains(got.raw, `"readOnlyHint":true`) {
 			t.Errorf("%q: list = %s", version, got.raw)
@@ -193,12 +229,21 @@ func TestIntroductionIsShort(t *testing.T) {
 			all = append(all, scope.ID)
 		}
 	}
-	text := instructions(tools.AccessOverview{Today: time.Now(), Zone: "America/Argentina/ComodRivadavia", Disabled: all})
-	if len(text) > 2000 {
-		t.Errorf("%d characters:\n%s", len(text), text)
-	}
-	if strings.Index(text, "This access may not read") < strings.Index(text, "third parties") {
-		t.Errorf("the areas come before what every program has to know:\n%s", text)
+	for _, changeable := range [][]agent.ReadScope{nil, all} {
+		overview := tools.AccessOverview{Today: time.Now(), Zone: "America/Argentina/ComodRivadavia", Changeable: changeable}
+		if changeable == nil {
+			overview.Disabled = all
+		}
+		text := instructions(overview)
+		if len(text) > 2000 {
+			t.Errorf("%d characters:\n%s", len(text), text)
+		}
+		if changeable == nil && strings.Index(text, "This access may not read") < strings.Index(text, "third parties") {
+			t.Errorf("the areas come before what every program has to know:\n%s", text)
+		}
+		if strings.Contains(text, "can only read") != (changeable == nil) || strings.Contains(text, "request_id") == (changeable == nil) {
+			t.Errorf("what the access may change:\n%s", text)
+		}
 	}
 }
 
@@ -286,6 +331,111 @@ func TestCallResults(t *testing.T) {
 	}
 	if len(numbers) != len(asked) || numbers[""] {
 		t.Errorf("call numbers = %v", numbers)
+	}
+}
+
+// A change passes its request ID on apart from its arguments. Each answer says
+// whether something may have changed.
+func TestChangeResults(t *testing.T) {
+	core := &fakeCore{read: func(context.Context, tools.ReadRequest) (tools.ReadOutcome, error) { return done("read") }}
+	s := New(core, 8)
+	ctx := signedIn(t.Context(), "user", "access")
+	var asked tools.OperationRequest
+	for name, test := range map[string]struct {
+		args, id, rest string
+		result         agent.ToolRuntimeResult
+		failed         bool
+	}{
+		"made":         {`{"name":"x","request_id":"synthetic-1"}`, "synthetic-1", `{"name":"x"}`, agent.ToolRuntimeResult{Outcome: agent.OutcomeSucceeded, Result: 1, Summary: `{"status":"executed"}`}, false},
+		"no ID":        {`{"name":"x"}`, "", `{"name":"x"}`, agent.ToolRuntimeResult{Outcome: agent.OutcomeBlocked, Summary: "Error: refused"}, true},
+		"ID no text":   {`{"request_id":7}`, "", `{}`, agent.ToolRuntimeResult{Outcome: agent.OutcomeBlocked, Summary: "Error: refused"}, true},
+		"no arguments": {`[]`, "", `[]`, agent.ToolRuntimeResult{Outcome: agent.OutcomeBlocked, Summary: "Error: refused"}, true},
+	} {
+		core.change = func(_ context.Context, req tools.OperationRequest) (agent.ToolRuntimeResult, error) {
+			asked = req
+			return test.result, nil
+		}
+		got := serve(t, s, request(ctx, older, "tools/call", `{"name":"change_things","arguments":`+test.args+`}`))
+		if got.text() != test.result.Summary || got.Result.IsError != test.failed {
+			t.Errorf("%s: %s", name, got.raw)
+		}
+		if asked.UserID != "user" || asked.Access != agent.ExternalAccess("access") || asked.ToolName != "change_things" || asked.RequestID != test.id || string(asked.Args) != test.rest {
+			t.Errorf("%s: the core was asked %+v with %s", name, asked, asked.Args)
+		}
+	}
+	core.change = func(context.Context, tools.OperationRequest) (agent.ToolRuntimeResult, error) {
+		panic("synthetic secret")
+	}
+	if got := serve(t, s, request(ctx, older, "tools/call", call("change_things"))); got.text() != tools.TextChangeUnknown || !got.Result.IsError {
+		t.Errorf("after a panic: %s", got.raw)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		core := &fakeCore{change: func(context.Context, tools.OperationRequest) (agent.ToolRuntimeResult, error) {
+			time.Sleep(2 * totalTime)
+			return agent.ToolRuntimeResult{}, nil
+		}}
+		s, first := New(core, 1), make(chan reply, 1)
+		ctx := signedIn(t.Context(), "user", "access")
+		go func() { first <- serve(t, s, request(ctx, older, "tools/call", call("change_things"))) }()
+		synctest.Wait()
+		if got := serve(t, s, request(ctx, older, "tools/call", call("change_things"))); got.text() != textBusyChange || !got.Result.IsError {
+			t.Errorf("without a place: %s", got.raw)
+		}
+		if got := <-first; got.text() != tools.TextChangeUnknown || !got.Result.IsError {
+			t.Errorf("after the total time: %s", got.raw)
+		}
+		time.Sleep(2 * totalTime)
+	})
+}
+
+// What a program sends can come back in an error or a panic. The log names the
+// kind of the failure, and keeps the errors of Skadia itself.
+func TestLogKeepsNoInput(t *testing.T) {
+	var logged bytes.Buffer
+	defer slog.SetDefault(slog.Default())
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	refused := agent.ToolRuntimeResult{Outcome: agent.OutcomeFailed, Reason: agent.ReasonInvalidInput, ReasonCode: "invalid_input", Summary: "Error: refused"}
+	broken := agent.ToolRuntimeResult{Outcome: agent.OutcomeFailed, Reason: agent.ReasonInternal, ReasonCode: "error", Summary: "Error: failed"}
+	secret, known := errors.New("synthetic secret"), errors.New("the disk is full")
+	core := &fakeCore{}
+	s, ctx := New(core, 1), signedIn(t.Context(), "user", "access")
+	for _, answer := range []struct {
+		result agent.ToolRuntimeResult
+		err    error
+	}{{refused, secret}, {broken, known}, {}} {
+		core.read = func(context.Context, tools.ReadRequest) (tools.ReadOutcome, error) {
+			if answer.err == nil {
+				panic(secret)
+			}
+			return tools.ReadOutcome{Result: answer.result}, answer.err
+		}
+		core.change = func(context.Context, tools.OperationRequest) (agent.ToolRuntimeResult, error) {
+			if answer.err == nil {
+				panic(secret)
+			}
+			return answer.result, answer.err
+		}
+		for _, tool := range []string{"query", "change_things"} {
+			serve(t, s, request(ctx, older, "tools/call", call(tool)))
+		}
+	}
+	// A name that belongs to no tool is text of the program, too.
+	core.read = func(context.Context, tools.ReadRequest) (tools.ReadOutcome, error) {
+		return tools.ReadOutcome{Result: broken}, known
+	}
+	serve(t, s, request(ctx, older, "tools/call", call("private_note")))
+	// What the database refuses can hold a value, its code cannot.
+	core.change = func(context.Context, tools.OperationRequest) (agent.ToolRuntimeResult, error) {
+		return broken, fmt.Errorf("save: %w", &pgconn.PgError{Code: "23505", ConstraintName: "synthetic_rule", Message: "synthetic secret"})
+	}
+	serve(t, s, request(ctx, older, "tools/call", call("change_things")))
+	text := logged.String()
+	if strings.Contains(text, "synthetic secret") || strings.Contains(text, "private_note") || !strings.Contains(text, "unknown tool") || !strings.Contains(text, "SQLSTATE 23505 synthetic_rule") {
+		t.Errorf("log = %s", text)
+	}
+	// Reads keep the errors of Skadia, changes name their type.
+	if strings.Count(text, "invalid_input") != 2 || strings.Count(text, known.Error()) != 2 || !strings.Contains(text, "*errors.errorString") || strings.Count(text, "panicked") != 2 {
+		t.Errorf("log = %s", text)
 	}
 }
 

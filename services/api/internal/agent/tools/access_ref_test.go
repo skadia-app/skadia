@@ -210,13 +210,14 @@ func TestChangeBelongsToItsAccess(t *testing.T) {
 			db, userID := executionEnvelopeTestDB(t)
 			writes := 0
 			reg := NewRegistry()
-			reg.Register(testWriteTool("update_activity", func(context.Context, *WriteExecutionDeps, string, json.RawMessage) (any, error) {
+			tool := testWriteTool("update_activity", func(context.Context, *WriteExecutionDeps, string, json.RawMessage) (any, error) {
 				writes++
 				return map[string]any{"status": "ok"}, nil
-			}))
+			})
+			tool.Rights, tool.ExternalWrite = rightsIn(agent.ScopeTags), ExternalWritePolicy{Mode: ExternalDirect}
+			reg.Register(tool)
 			program := agent.ExternalAccess(uuid.NewString())
-			allowed := defaultSettings("update_activity")
-			settings := map[agent.AccessRef]agent.AccessSettings{program: allowed, agent.Assistant(): allowed}
+			settings := map[agent.AccessRef]agent.AccessSettings{program: changing(agent.ScopeTags), agent.Assistant(): defaultSettings("update_activity")}
 			deps := actionDeps(t, db, userID)
 			deps.Access = accessesWith(settings)
 			gateway := NewGateway(reg, deps)

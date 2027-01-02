@@ -48,9 +48,10 @@ func CreateRoutingProfileVariantTool() *Tool {
 		Input:       variantInput,
 		Description: "Save a changed copy of a routing profile under a new name, after the user confirms it. base_profile_key is a key from list_routing_profiles suited for variant_base; " +
 			"with that intent the list also names the settings changes can hold. Ask the user for the name. The base stays as it is and the copy is not made a default.",
+		ExternalDescription:  "Ask the user to let a changed copy of a routing profile be saved under a new name. Nothing changes until the user approves it in Skadia. base_profile_key is a key from list_routing_profiles suited for variant_base; with that intent the list also names the settings changes can hold. The base stays as it is and the copy is not made a default.",
 		InputSchema:          createRoutingProfileVariantInputSchema,
 		Permission:           PermissionWriteSafe,
-		ExternalWrite:        ExternalWritePolicy{Unavailable: "external accesses have no write grants"},
+		ExternalWrite:        ExternalWritePolicy{Mode: ExternalApproval, ServerFields: []string{"prepared_base_version"}},
 		RequiredCapabilities: []string{capabilities.KeyBadRouter},
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,

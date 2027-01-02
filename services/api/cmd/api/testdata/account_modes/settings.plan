@@ -115,6 +115,16 @@ write a PUT /api/v1/agent/accesses/assistant 200 -- {"read_scopes":["activities"
 # list is counted for the account.
 write a POST /api/v1/agent/accesses 201 agent=access.id -- {"name":"Synthetic agent","read_scopes":["activities"],"expires_in_days":null}
 write a PUT /api/v1/agent/accesses/$agent$ 200 foreign=404 -- {"name":"Synthetic agent renamed","read_scopes":["gear"]}
+write a PUT /api/v1/agent/accesses/$agent$ 200 foreign=404 version=version -- {"name":"Synthetic agent renamed","read_scopes":["gear","tags"]}
+write a PUT /api/v1/agent/accesses/$agent$ 200 foreign=404 -- {"name":"Synthetic agent renamed","read_scopes":["gear","tags"],"write_scopes":["tags"],"version":"$version$"}
+# Two changes the agent asked for. What the person approves must be what the
+# server would do now, so the first answer only brings the present preview.
+# Reading the list is counted for the account.
+rows a agent_changes.sql
+write a GET /api/v1/agent/operations?status=pending 200 has=$agent$
+write a POST /api/v1/agent/operations/$change$/approve 200 foreign=404 preview=operation.preview_hash -- {"preview_hash":"synthetic"}
+write a POST /api/v1/agent/operations/$change$/approve 200 foreign=404 -- {"preview_hash":"$preview$"}
+write a POST /api/v1/agent/operations/$unwanted$/decline 200 foreign=404
 write a POST /api/v1/agent/accesses/$agent$/key 201 foreign=404 -- {"expires_in_days":null}
 write a GET /api/v1/agent/accesses 200 has=$agent$
 write a DELETE /api/v1/agent/accesses/$agent$ 204 foreign=404

@@ -28,7 +28,9 @@ type ToolInfo struct {
 	// Summary is the first sentence of the description, at most 90 runes.
 	Summary string
 	Write   bool
-	Preview bool
+	// Destructive marks a write that deletes or merges entries.
+	Destructive bool
+	Preview     bool
 	// Requires lists tools that are loaded together with this tool.
 	Requires []string
 	// NoReplay marks tools whose results are never stored for or sent in

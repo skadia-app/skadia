@@ -73,7 +73,7 @@ func (c *operationCall) resolve(rows []database.AgentOperation) (database.AgentO
 	if old.ID != c.id {
 		return database.AgentOperation{}, false, ErrOperationNotFound
 	}
-	return old, old.State != "pending" || !c.decline && old.PreviewHash != c.seen, nil
+	return old, old.State != OperationPending || !c.decline && old.PreviewHash != c.seen, nil
 }
 
 func (e *ExecutionEnvelope) operationAttempt(ctx context.Context, c operationCall, check func(context.Context) error, probe bool) (database.AgentOperation, completedWrite, error) {
@@ -108,7 +108,7 @@ func (e *ExecutionEnvelope) operationAttempt(ctx context.Context, c operationCal
 	if c.decline {
 		old.Preview = nil
 		old.PreviewHash = ""
-		if err = db.CompletePendingAuditWithSource(ctx, tx, old.ID, "declined", agent.ConfirmSourceDeclined, nil); err != nil {
+		if err = db.CompletePendingAuditWithSource(ctx, tx, old.ID, OperationDeclined, agent.ConfirmSourceDeclined, nil); err != nil {
 			return empty, done, err
 		}
 		c.prepared = old
@@ -120,23 +120,34 @@ func (e *ExecutionEnvelope) operationAttempt(ctx context.Context, c operationCal
 	}
 	saved, cancel := context.WithTimeout(context.WithoutCancel(ctx), actionCompletionTimeout)
 	defer cancel()
-	if c.id == 0 {
-		err = database.SaveAgentOperationTx(saved, tx, c.UserID, c.prepared)
-	} else {
-		err = database.UpdateAgentOperationTx(saved, tx, c.UserID, c.prepared)
-	}
+	row, err := c.save(saved, tx)
 	if err != nil {
 		return empty, done, err
-	}
-	rows, err = database.AgentOperationsTx(saved, tx, c.UserID, f)
-	if err != nil {
-		return empty, done, err
-	}
-	if len(rows) != 1 {
-		return empty, done, ErrOperationNotFound
 	}
 	done.commit(saved, tx)
-	return rows[0], done, nil
+	return row, done, nil
+}
+
+// save stores the new state of the change and tells the user when it waits.
+func (c *operationCall) save(ctx context.Context, tx pgx.Tx) (database.AgentOperation, error) {
+	store := database.UpdateAgentOperationTx
+	if c.id == 0 {
+		store = database.SaveAgentOperationTx
+	}
+	if err := store(ctx, tx, c.UserID, c.prepared); err != nil {
+		return database.AgentOperation{}, err
+	}
+	rows, err := database.AgentOperationsTx(ctx, tx, c.UserID, c.filter())
+	if err != nil {
+		return database.AgentOperation{}, err
+	}
+	if len(rows) != 1 {
+		return database.AgentOperation{}, ErrOperationNotFound
+	}
+	if c.id == 0 && rows[0].State == OperationPending {
+		err = database.NotifyOperationWaitingTx(ctx, tx, c.UserID, rows[0])
+	}
+	return rows[0], err
 }
 
 func (e *ExecutionEnvelope) applyOperation(ctx context.Context, tx pgx.Tx, c *operationCall, check func(context.Context) error) (completedWrite, error) {
@@ -187,7 +198,7 @@ func (e *ExecutionEnvelope) applyOperation(ctx context.Context, tx pgx.Tx, c *op
 	saved, cancel := context.WithTimeout(context.WithoutCancel(ctx), actionCompletionTimeout)
 	defer cancel()
 	if c.id != 0 {
-		return done, db.CompletePendingAuditWithSource(saved, tx, row.ID, "executed", agent.ConfirmSourceUser, result)
+		return done, db.CompletePendingAuditWithSource(saved, tx, row.ID, OperationExecuted, agent.ConfirmSourceUser, result)
 	}
-	return done, db.CompleteAudit(saved, tx, row.ID, "executed", result)
+	return done, db.CompleteAudit(saved, tx, row.ID, OperationExecuted, result)
 }

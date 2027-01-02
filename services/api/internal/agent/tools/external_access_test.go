@@ -239,10 +239,16 @@ func TestNoChangeFromOutside(t *testing.T) {
 		}
 		for _, args := range []json.RawMessage{validArgs(tool), json.RawMessage(`{}`), json.RawMessage(`[]`)} {
 			out, err := gateway.Read(t.Context(), ReadRequest{UserID: userID, Access: access, SessionID: uuid.NewString(), ToolCallID: "call", ToolName: name, Args: args})
+			text, reason := "cannot make this change", agent.ReasonToolUnavailable
+			if area := tool.externalArea(); area != "" {
+				text, reason = "may not change this area: "+string(area), agent.ReasonAreaDisabled
+			}
+			told := isAccessDenied(err) && strings.Contains(out.Result.Summary, text)
 			// A change that needs a tool of the chat does not exist here at all.
-			told := isAccessDenied(err) && strings.Contains(out.Result.Summary, "cannot make this change") ||
-				errors.Is(err, agent.ErrToolNotForAccess) && strings.Contains(out.Result.Summary, "not available for this access")
-			if !told || out.Result.Reason != agent.ReasonToolUnavailable {
+			if errors.Is(err, agent.ErrToolNotForAccess) {
+				told, reason = strings.Contains(out.Result.Summary, "not available for this access"), agent.ReasonToolUnavailable
+			}
+			if !told || out.Result.Reason != reason {
 				t.Errorf("%s with %s: %v, %q", name, args, err, out.Result.Summary)
 			}
 		}

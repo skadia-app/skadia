@@ -15,7 +15,8 @@ type AgentOperation struct {
 	ID                                               int64
 	AccessID, AccessName, RequestID, ToolName, State string
 	RequestedAt, ExpiresAt                           time.Time
-	NeedsApproval                                    bool
+	CompletedAt                                      *time.Time
+	AccessEnded, NeedsApproval                       bool
 	Summary                                          string
 	Params, Preview                                  json.RawMessage
 	PreviewHash                                      string
@@ -38,7 +39,7 @@ const operationRows = `
  ` + AgentOperationStateSQL + ` AS state,
  a.requested_at, o.expires_at, o.needs_approval, o.summary, o.summary_params,
  o.preview, COALESCE(o.preview_hash,''), o.fingerprint, o.read_scopes,
- o.request, a.result_detail` + AgentOperationFromSQL + `
+ o.request, a.result_detail, a.completed_at, o.access_id IS NULL AS access_ended` + AgentOperationFromSQL + `
  WHERE o.user_id=$1 AND ($2::uuid IS NULL OR a.session_id=$2)
  AND ($3::text='' OR a.tool_call_id=$3) AND ($4::bigint=0 OR a.id=$4)
  AND ($5::bigint=0 OR a.id<$5)`
@@ -61,7 +62,7 @@ func AgentOperationsTx(ctx context.Context, tx pgx.Tx, user string, f OperationF
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (AgentOperation, error) {
 		var o AgentOperation
 		var request []byte
-		err := row.Scan(&o.ID, &o.AccessID, &o.AccessName, &o.RequestID, &o.ToolName, &o.State, &o.RequestedAt, &o.ExpiresAt, &o.NeedsApproval, &o.Summary, &o.Params, &o.Preview, &o.PreviewHash, &o.Fingerprint, &o.Scopes, &request, &o.Result)
+		err := row.Scan(&o.ID, &o.AccessID, &o.AccessName, &o.RequestID, &o.ToolName, &o.State, &o.RequestedAt, &o.ExpiresAt, &o.NeedsApproval, &o.Summary, &o.Params, &o.Preview, &o.PreviewHash, &o.Fingerprint, &o.Scopes, &request, &o.Result, &o.CompletedAt, &o.AccessEnded)
 		if o.State == "pending" {
 			o.Request = request
 		} else {
@@ -110,4 +111,20 @@ func checkOperationSaved(n int64, err error) error {
 		return ErrAccessNotFound
 	}
 	return nil
+}
+
+// NotifyOperationWaitingTx tells the user that an access waits for a decision.
+// An unread notice of the access says so already. Concurrent calls wait here
+// for each other, so it comes last in a transaction.
+func NotifyOperationWaitingTx(ctx context.Context, tx pgx.Tx, user string, o AgentOperation) error {
+	payload, err := json.Marshal(structuredNotificationData("notifications.agent.changeWaiting",
+		map[string]any{"access": o.AccessName, "access_id": o.AccessID}))
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO notifications (user_id, category, title, body, data)
+ VALUES ($1, 'agent', $2, '', $3)
+ ON CONFLICT (user_id, (data #>> '{params,access_id}')) WHERE category = 'agent' AND NOT read DO NOTHING`,
+		user, o.AccessName+": change awaits your approval", payload)
+	return err
 }

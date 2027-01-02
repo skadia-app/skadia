@@ -1,0 +1,11 @@
+{
+  "name": "Example planner",
+  "read_scopes": [
+    "activities",
+    "tags"
+  ],
+  "version": "1935736200000000",
+  "write_scopes": [
+    "tags"
+  ]
+}

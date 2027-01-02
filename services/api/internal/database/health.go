@@ -63,7 +63,7 @@ func (db *DB) UpsertHealthSleepTx(ctx context.Context, tx pgx.Tx, s *model.Healt
 	if proceed, err := prepareSleep(ctx, tx, s); !proceed {
 		return err
 	}
-	return writeHealth(ctx, tx, sleepStatement.upsert, s.SourceType, &s.Origin, s, sleepArgs(s)...)
+	return writeHealth(ctx, tx, sleepStatement.upsertFor(&s.Origin), s.SourceType, &s.Origin, s, sleepArgs(s)...)
 }
 
 func sleepArgs(s *model.HealthSleep) []any {
@@ -189,7 +189,7 @@ func (db *DB) UpsertHealthHRVSnapshotTx(ctx context.Context, tx pgx.Tx, s *model
 }
 
 func writeHRVSnapshot(ctx context.Context, tx healthWriter, s *model.HealthHRVSnapshot) error {
-	return writeHealth(ctx, tx, hrvSnapshotStatement.upsert, s.SourceType, &s.Origin, s, hrvSnapshotArgs(s)...)
+	return writeHealth(ctx, tx, hrvSnapshotStatement.upsertFor(&s.Origin), s.SourceType, &s.Origin, s, hrvSnapshotArgs(s)...)
 }
 
 func CheckHealthHRVSnapshot(ctx context.Context, tx pgx.Tx, s *model.HealthHRVSnapshot) error {
@@ -218,7 +218,7 @@ func (db *DB) UpsertHealthWeightEntryTx(ctx context.Context, tx pgx.Tx, s *model
 	if err := reconcileMeasurement(ctx, tx, weightEntryStatement, s.UserID, s.SourceType, s.MeasuredAtUTC, s.Origin, "weight_g=$5", s.WeightG); err != nil {
 		return err
 	}
-	return writeHealth(ctx, tx, weightEntryStatement.upsert, s.SourceType, &s.Origin, s, weightEntryArgs(s)...)
+	return writeHealth(ctx, tx, weightEntryStatement.upsertFor(&s.Origin), s.SourceType, &s.Origin, s, weightEntryArgs(s)...)
 }
 
 func CheckHealthWeightEntry(ctx context.Context, tx pgx.Tx, s *model.HealthWeightEntry) error {

@@ -40,6 +40,9 @@ type rightsCatalogWriteTool struct {
 type rightsCatalogResponse struct {
 	ReadScopes []rightsCatalogScope     `json:"read_scopes"`
 	WriteTools []rightsCatalogWriteTool `json:"write_tools"`
+	// ExternalWriteAreas are the areas a program outside of Skadia can be
+	// allowed to change. An area in which it could do nothing is missing.
+	ExternalWriteAreas []externalWriteArea `json:"external_write_areas"`
 }
 
 type agentAccessResponse struct {
@@ -69,6 +72,9 @@ func (h *Handler) AgentRoutes() http.Handler {
 	r.Put("/accesses/{id}", h.PutExternalAccess)
 	r.Post("/accesses/{id}/key", h.ReplaceExternalAccessKey)
 	r.Delete("/accesses/{id}", h.EndExternalAccess)
+	r.Get("/operations", h.ListAgentOperations)
+	r.Post("/operations/{id}/approve", h.ApproveAgentOperation)
+	r.Post("/operations/{id}/decline", h.DeclineAgentOperation)
 	return r
 }
 
@@ -125,6 +131,7 @@ func (h *Handler) GetAgentRightsCatalog(w http.ResponseWriter, r *http.Request) 
 			Available: available(tool.RequiredCapabilities...), RequiredCapabilities: tool.RequiredCapabilities,
 		})
 	}
+	out.ExternalWriteAreas = h.externalWriteAreas(available)
 	httputil.WriteJSON(w, http.StatusOK, out)
 }
 

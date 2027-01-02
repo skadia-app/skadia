@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"time"
 
@@ -21,7 +22,33 @@ import (
 type ExternalWritePolicy struct {
 	Mode        ExternalWriteMode
 	Unavailable string
+	// MayNeedApproval says that the preparation of a direct tool can decide
+	// that the user has to release this one change.
+	MayNeedApproval bool
+	// ReadAreas must be readable too, because the change touches them.
+	ReadAreas []agent.ReadScope
+	// ServerFields are arguments a program can neither see nor send.
+	ServerFields []string
 }
+
+// The states of a change from outside. Expired and ended are read off and never
+// stored, see database.AgentOperationStateSQL.
+const (
+	OperationPending  = "pending"
+	OperationExecuted = "executed"
+	OperationDeclined = "declined"
+	OperationExpired  = "expired"
+	OperationEnded    = "ended"
+)
+
+// ExternalApprovalNeed says whether the user releases a change from outside.
+type ExternalApprovalNeed string
+
+const (
+	ApprovalNever     ExternalApprovalNeed = "never"
+	ApprovalSometimes ExternalApprovalNeed = "sometimes"
+	ApprovalAlways    ExternalApprovalNeed = "always"
+)
 
 type ExternalWriteMode string
 
@@ -34,6 +61,75 @@ func (p ExternalWritePolicy) Enabled() bool {
 	return p.Unavailable == "" && (p.Mode == ExternalDirect || p.Mode == ExternalApproval)
 }
 
+// externalApproval says whether the user releases the changes of the tool.
+func (t *Tool) externalApproval() ExternalApprovalNeed {
+	switch {
+	case t.ExternalWrite.Mode == ExternalApproval:
+		return ApprovalAlways
+	case t.ExternalWrite.MayNeedApproval:
+		return ApprovalSometimes
+	}
+	return ApprovalNever
+}
+
+// externalArea is the area a program must be allowed to change.
+func (t *Tool) externalArea() agent.ReadScope {
+	if !t.allowsExternalWrite() || len(t.Rights.Areas) == 0 {
+		return ""
+	}
+	return t.Rights.Areas[0]
+}
+
+// mayChange reports whether an access was granted the change of a write tool:
+// the assistant the tool itself, a program outside of Skadia its area.
+func (t *Tool) mayChange(access agent.AccessRef, rights agent.AccessRights) bool {
+	if access.IsExternal() {
+		area := t.externalArea()
+		return area != "" && rights.CanChange(area)
+	}
+	return rights.CanWrite(t.Name)
+}
+
+// inputHelpFor returns how the tool answers arguments of an access it cannot
+// use. Nobody corrects a program, so it always learns the field of a change.
+func (t *Tool) inputHelpFor(access agent.AccessRef) InputHelp {
+	help := t.Input
+	if access.IsExternal() && t.Permission != PermissionRead {
+		help.Explain = true
+	}
+	return help
+}
+
+// inputFor returns the arguments an access can send.
+func (t *Tool) inputFor(access agent.AccessRef) json.RawMessage {
+	if !access.IsExternal() || len(t.ExternalWrite.ServerFields) == 0 {
+		return t.InputSchema
+	}
+	var schema map[string]json.RawMessage
+	var properties map[string]json.RawMessage
+	err := json.Unmarshal(t.InputSchema, &schema)
+	if err == nil {
+		err = json.Unmarshal(schema["properties"], &properties)
+	}
+	for _, name := range t.ExternalWrite.ServerFields {
+		if _, known := properties[name]; !known && err == nil {
+			err = fmt.Errorf("no argument %s", name)
+		}
+		delete(properties, name)
+	}
+	if err == nil {
+		schema["properties"], err = json.Marshal(properties)
+	}
+	var out json.RawMessage
+	if err == nil {
+		out, err = json.Marshal(schema)
+	}
+	if err != nil {
+		panic(fmt.Sprintf("arguments of %s for programs outside of Skadia: %v", t.Name, err))
+	}
+	return out
+}
+
 // Only a single non-destructive change may be enabled for direct use.
 func (t *Tool) allowsExternalWrite() bool {
 	if !t.ExternalWrite.Enabled() || t.RequiresAdmin || t.Bound != nil || t.ExecuteWrite == nil {
@@ -43,12 +139,15 @@ func (t *Tool) allowsExternalWrite() bool {
 		(t.Permission == PermissionWriteSafe && t.Impact.Objects == ObjectsOne)
 }
 
+// RequestIDPattern is the form of the ID a program gives each of its changes.
+const RequestIDPattern = `^[A-Za-z0-9._:-]{8,64}$`
+
 var (
 	ErrOperationResultUnavailable = errors.New("change saved, retry with the same request ID to retrieve its result")
 	ErrOperationConflict          = errors.New("request ID already used for a different change")
 	ErrOperationUnknown           = errors.New("change outcome unknown, retry with the same request ID")
 	ErrOperationNotFound          = errors.New("change not found")
-	requestIDPattern              = regexp.MustCompile(`^[A-Za-z0-9._:-]{8,64}$`)
+	requestIDPattern              = regexp.MustCompile(RequestIDPattern)
 )
 
 type OperationRequest struct {
@@ -71,7 +170,8 @@ type AccountOperation struct {
 	ID                                               int64
 	AccessID, AccessName, ToolName, RequestID, State string
 	RequestedAt, ExpiresAt                           time.Time
-	NeedsApproval                                    bool
+	CompletedAt                                      *time.Time
+	AccessEnded, NeedsApproval                       bool
 	Summary                                          string
 	Params, Preview                                  json.RawMessage
 	PreviewHash                                      string
@@ -80,7 +180,7 @@ type AccountOperation struct {
 func accountView(o database.AgentOperation) AccountOperation {
 	return AccountOperation{ID: o.ID, AccessID: o.AccessID, AccessName: o.AccessName, ToolName: o.ToolName,
 		RequestID: o.RequestID, State: o.State, RequestedAt: o.RequestedAt, ExpiresAt: o.ExpiresAt,
-		NeedsApproval: o.NeedsApproval, Summary: o.Summary, Params: o.Params, Preview: o.Preview, PreviewHash: o.PreviewHash}
+		CompletedAt: o.CompletedAt, AccessEnded: o.AccessEnded, NeedsApproval: o.NeedsApproval, Summary: o.Summary, Params: o.Params, Preview: o.Preview, PreviewHash: o.PreviewHash}
 }
 
 func operationCallID(id string) string {
@@ -176,7 +276,7 @@ func (e *ExecutionEnvelope) OperationStatuses(ctx context.Context, user string, 
 	}
 	out := make([]OperationStatus, len(rows))
 	for i, o := range rows {
-		if o.State == "ended" {
+		if o.State == OperationEnded {
 			return nil, ErrOperationNotFound
 		}
 		out[i] = e.programView(ctx, access, o, rights)
@@ -191,7 +291,7 @@ func statusOnly(o database.AgentOperation) OperationStatus {
 func (e *ExecutionEnvelope) programView(ctx context.Context, access agent.AccessRef, o database.AgentOperation, rights agent.AccessRights) OperationStatus {
 	out := statusOnly(o)
 	t, ok := e.Registry.Get(o.ToolName)
-	if !ok || !t.allowsExternalWrite() || o.State != "executed" {
+	if !ok || !t.allowsExternalWrite() || o.State != OperationExecuted {
 		return out
 	}
 	if e.Registry.decide(t.Name, decision{listing: true, access: access, rights: rights, capability: func(t *Tool) error { return requireToolCapabilities(ctx, e.Deps, t) }}) == nil && missingScopes(t.Name, o.Scopes, rights) == nil {

@@ -42,6 +42,13 @@ answer.finished_at time
 /api/v1/task-schedules/{id}.last_run_at time
 /api/v1/downloads/gdpr/data-export/{jobID}/manifest.exported_at time
 *.last_used_at time
+agent_audit_log.requested_at time
+agent_audit_log.completed_at time
+/api/v1/agent/operations.requested_at time
+/api/v1/agent/operations/{id}/approve.requested_at time
+/api/v1/agent/operations/{id}/approve.completed_at time
+/api/v1/agent/operations/{id}/decline.requested_at time
+/api/v1/agent/operations/{id}/decline.completed_at time
 users.fusion_invalidated_at time
 answer.last_used_at time
 answer.last_evaluated_at time
@@ -132,6 +139,9 @@ email_rate_limits.sent_at time
 refresh_tokens.expires_at later 168h
 auth_codes.expires_at later 30s
 agent_confirmations.expires_at later 1h
+agent_operations.expires_at later 168h
+/api/v1/agent/operations.expires_at later 168h
+/api/v1/agent/operations/{id}/approve.expires_at later 168h
 /api/v1/auth/sessions.expires_at later 168h
 /api/v1/admin/users/{id}/sessions.expires_at later 168h
 background_jobs.expires_at later 1m,24h
@@ -164,6 +174,11 @@ workshop_requests.digest secret
 /api/v1/auth/api-keys.key secret
 /api/v1/agent/accesses.key secret
 /api/v1/agent/accesses/{id}/key.key secret
+
+# The time of the last change, as a number.
+/api/v1/agent/accesses.version secret
+/api/v1/agent/accesses/{id}.version secret
+/api/v1/agent/accesses/{id}/key.version secret
 
 # The server logs a sign-in after its answer, next to the following request.
 auth_audit_log.id number

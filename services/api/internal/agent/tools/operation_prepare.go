@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -33,11 +34,11 @@ func (e *ExecutionEnvelope) SubmitOperation(ctx context.Context, r OperationRequ
 	if err != nil || !r.Access.IsExternal() {
 		return OperationStatus{}, agent.ErrToolForbidden
 	}
-	if !requestIDPattern.MatchString(r.RequestID) {
-		return OperationStatus{}, agent.ToolInputError("invalid request ID")
-	}
 	c := operationCall{OperationRequest: r}
 	ctx, denied := e.authorizeOperation(ctx, &c)
+	if !requestIDPattern.MatchString(r.RequestID) {
+		return OperationStatus{}, cmp.Or[error](denied, textNoRequestID)
+	}
 	if denied != nil && !c.mayCheckStatus(denied) {
 		return OperationStatus{}, denied
 	}
@@ -62,7 +63,7 @@ func (e *ExecutionEnvelope) SubmitOperation(ctx context.Context, r OperationRequ
 			return OperationStatus{}, err
 		}
 	}
-	if o.State != "executed" {
+	if o.State != OperationExecuted {
 		return statusOnly(o), nil
 	}
 	rights, err := e.rights(ctx, r.UserID, r.Access)
@@ -77,7 +78,7 @@ func (e *ExecutionEnvelope) SubmitOperation(ctx context.Context, r OperationRequ
 func (c *operationCall) mayCheckStatus(denied error) bool {
 	refusal, ok := errors.AsType[*agent.AccessDeniedError](denied)
 	knownAccess := ok && refusal.Reason != agent.ToolUnavailableRights
-	return (knownAccess || errors.Is(denied, agent.ErrFunctionUnavailable)) && ValidateToolArgs(c.tool, c.Args) == nil
+	return (knownAccess || errors.Is(denied, agent.ErrFunctionUnavailable)) && validateArgs(c.tool.Name, c.tool.Input, c.tool.inputFor(c.Access), c.Args) == nil
 }
 
 func (c *operationCall) matches(o database.AgentOperation) bool {
@@ -111,7 +112,7 @@ func (e *ExecutionEnvelope) decideOperation(ctx context.Context, user string, id
 		return AccountOperation{}, ErrOperationNotFound
 	}
 	o := rows[0]
-	if o.State != "pending" {
+	if o.State != OperationPending {
 		return accountView(o), nil
 	}
 	c := operationCall{id: id, seen: seen, decline: decline, OperationRequest: storedOperationRequest(user, o)}
@@ -133,7 +134,7 @@ func (e *ExecutionEnvelope) authorizeOperation(ctx context.Context, c *operation
 		return ctx, err
 	}
 	if !t.allowsExternalWrite() {
-		return ctx, agent.ErrToolForbidden
+		return ctx, agent.ErrToolNotForAccess
 	}
 	c.tool = t
 	ctx, no := e.authorize(ctx, ToolExecutionRequest{UserID: c.UserID, Access: c.Access, ToolName: c.ToolName, Args: c.Args})
@@ -161,7 +162,7 @@ func (e *ExecutionEnvelope) prepareOperation(ctx context.Context, c *operationCa
 		return database.ErrRuleVersionMismatch
 	}
 	scopes := []string{}
-	for _, s := range append(e.Registry.RequiredAreas(c.ToolName), p.ExternalScopes...) {
+	for _, s := range slices.Concat(e.Registry.RequiredAreas(c.ToolName), c.tool.ExternalWrite.ReadAreas, p.ExternalScopes) {
 		scopes = append(scopes, string(s))
 	}
 	if len(c.tool.Rights.ByValue) > 0 {
@@ -181,7 +182,7 @@ func (e *ExecutionEnvelope) prepareOperation(ctx context.Context, c *operationCa
 	}
 	o := database.AgentOperation{AccessID: c.Access.ExternalID(), ToolName: c.ToolName, RequestID: c.RequestID,
 		Fingerprint: requestFingerprint(c.ToolName, c.Args), Scopes: scopes, Summary: p.Summary, Params: params,
-		NeedsApproval: c.id != 0 || c.tool.ExternalWrite.Mode == ExternalApproval || p.RequireManualConfirm}
+		NeedsApproval: c.id != 0 || c.tool.ExternalWrite.Mode == ExternalApproval || p.RequireManualConfirm || p.ExternalApproval}
 	if o.NeedsApproval {
 		o.Request = c.Args
 		o.Preview, err = json.Marshal(p.Preview)

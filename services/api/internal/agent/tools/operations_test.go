@@ -77,14 +77,7 @@ func newOperations(t *testing.T, mode ExternalWriteMode, observers ...pgx.QueryT
 			return &PreparedWrite{Summary: "Recolor " + name, SummaryParams: map[string]any{"name": name}, Preview: map[string]any{"current": name}, Args: json.RawMessage(fmt.Sprintf(`{"id":"prepared","expected_version":%d}`, len(name))), ExternalScopes: []agent.ReadScope{agent.ScopeGear}}, nil
 		}
 		reg.Register(tool)
-		return NewGateway(reg, &Deps{DB: db, Access: func(ctx context.Context, user string, access agent.AccessRef) (*agent.AccessSettings, error) {
-			settings, err := agent.StoredAccess(db)(ctx, user, access)
-			if err == nil {
-				settings.WriteEnabled = true
-				settings.AllowedWriteTools = []string{f.req.ToolName}
-			}
-			return settings, err
-		}})
+		return NewGateway(reg, &Deps{DB: db, Access: agent.StoredAccess(db)})
 	}
 	f.a = process(observers...)
 	f.b = process()
@@ -93,7 +86,7 @@ func newOperations(t *testing.T, mode ExternalWriteMode, observers ...pgx.QueryT
 
 func (f *operationFixture) addAccess(t *testing.T, access agent.AccessRef) {
 	t.Helper()
-	f.exec(t, `INSERT INTO agent_accesses(id,user_id,kind,name,read_scopes) VALUES ($1,$2,'external','Example','["tags","gear"]')`, access.ExternalID(), f.req.UserID)
+	f.exec(t, `INSERT INTO agent_accesses(id,user_id,kind,name,read_scopes,write_scopes) VALUES ($1,$2,'external','Example','["tags","gear"]','["tags"]')`, access.ExternalID(), f.req.UserID)
 }
 
 func (f *operationFixture) exec(t *testing.T, sql string, args ...any) {
@@ -490,10 +483,38 @@ func TestOperationChecksRightsAfterPreparation(t *testing.T) {
 	if _, err := f.b.SubmitOperation(f.ctx, f.req); err != nil {
 		t.Fatal(err)
 	}
-	f.b.Deps.Access = agent.StoredAccess(f.b.Deps.DB)
+	f.exec(t, `UPDATE agent_accesses SET write_scopes='[]' WHERE id=$1`, f.req.Access.ExternalID())
 	repeat, err := f.b.SubmitOperation(f.ctx, f.req)
 	if err != nil || repeat.State != "executed" || repeat.Result != nil {
 		t.Fatal(repeat, err)
+	}
+}
+
+// The last look at the rights is at those of the access that asked, also when
+// another program of the same account still has them.
+func TestOperationChecksItsOwnAccess(t *testing.T) {
+	for name, own := range map[string]bool{"its own right is gone": true, "the right of another access is gone": false} {
+		t.Run(name, func(t *testing.T) {
+			f := newOperations(t, ExternalDirect)
+			other := agent.ExternalAccess(uuid.NewString())
+			f.addAccess(t, other)
+			closed := other
+			if own {
+				closed = f.req.Access
+			}
+			tool, _ := f.a.Registry.Get(f.req.ToolName)
+			prepare := tool.PrepareWrite
+			tool.PrepareWrite = func(ctx context.Context, d *Deps, user string, args json.RawMessage) (*PreparedWrite, error) {
+				p, err := prepare(ctx, d, user, args)
+				f.exec(t, `UPDATE agent_accesses SET write_scopes='[]' WHERE id=$1`, closed.ExternalID())
+				return p, err
+			}
+			_, err := f.a.SubmitOperation(f.ctx, f.req)
+			if denied := errors.As(err, new(*agent.AccessDeniedError)); denied != own || (err == nil) == own {
+				t.Errorf("%v", err)
+			}
+			f.assert(t, "SELECT (color='#111111')=$2 FROM tags WHERE id=$1", f.tag, own)
+		})
 	}
 }
 
@@ -697,9 +718,10 @@ func TestOperationCanceledCaller(t *testing.T) {
 		cancel()
 		return result, err
 	}
-	got, err := f.a.SubmitOperation(request, f.req)
-	if !errors.Is(err, ErrOperationResultUnavailable) || got.State != "executed" || got.Result != nil {
-		t.Fatal(got.State, err)
+	// The program learns that the change was made, and how to get its result.
+	got, err := f.a.Change(request, f.req)
+	if !errors.Is(err, ErrOperationResultUnavailable) || got.Outcome != agent.OutcomeSucceeded || !strings.Contains(got.Summary, textResultLater) || strings.Contains(got.Summary, "#222222") {
+		t.Fatal(got.Summary, err)
 	}
 	again, err := f.b.SubmitOperation(f.ctx, f.req)
 	if err != nil || !bytes.Contains(again.Result, []byte("#222222")) {
@@ -717,6 +739,10 @@ func TestOperationCapabilityUnavailable(t *testing.T) {
 	got, err := f.b.SubmitOperation(f.ctx, f.req)
 	if err != nil || got.State != "executed" || got.Result != nil {
 		t.Fatal(got.State, err)
+	}
+	// The access lacks no right, so the answer does not blame one.
+	if answer, err := f.b.Change(f.ctx, f.req); err != nil || !strings.Contains(answer.Summary, "or Skadia itself, now lacks something") {
+		t.Fatal(answer.Summary, err)
 	}
 	f.req.RequestID = "sample:02"
 	if _, err = f.b.SubmitOperation(f.ctx, f.req); !errors.Is(err, agent.ErrFunctionUnavailable) {

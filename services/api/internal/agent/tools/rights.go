@@ -117,3 +117,29 @@ func (r *Registry) WriteTools() []agent.WriteToolInfo {
 	}
 	return out
 }
+
+// ExternalWrites lists the changes a program outside of Skadia can make, by
+// area and name.
+func (r *Registry) ExternalWrites() []agent.ExternalWriteInfo {
+	out := []agent.ExternalWriteInfo{}
+	for _, scope := range agent.ReadScopes() {
+		for _, name := range r.sortedNames() {
+			tool := r.tools[name]
+			if tool.Permission == PermissionRead || tool.externalArea() != scope.ID {
+				continue
+			}
+			required := append(r.RequiredAreas(name), tool.ExternalWrite.ReadAreas...)
+			areas := []agent.ReadScope{}
+			for _, area := range agent.ReadScopes() {
+				if slices.Contains(required, area.ID) {
+					areas = append(areas, area.ID)
+				}
+			}
+			out = append(out, agent.ExternalWriteInfo{
+				Name: name, Area: scope.ID, RequiresAreas: areas, Approval: string(tool.externalApproval()),
+				RequiredCapabilities: tool.RequiredCapabilities,
+			})
+		}
+	}
+	return out
+}

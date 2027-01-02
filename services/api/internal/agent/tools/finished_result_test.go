@@ -56,9 +56,19 @@ func TestInternalErrorsStayInside(t *testing.T) {
 	}))
 	prepare := testWriteTool("update_activity_title", nil)
 	prepare.PrepareWrite = func(context.Context, *Deps, string, json.RawMessage) (*PreparedWrite, error) { return nil, cause }
+	prepare.Rights, prepare.ExternalWrite = rightsIn(agent.ScopeTags), ExternalWritePolicy{Mode: ExternalDirect}
 	reg.Register(prepare)
 
-	gateway := NewGateway(reg, actionDeps(t, db, userID))
+	deps := actionDeps(t, db, userID)
+	assistant := deps.Access
+	deps.Access = func(ctx context.Context, user string, access agent.AccessRef) (*agent.AccessSettings, error) {
+		if access.IsExternal() {
+			settings := changing(agent.ScopeTags)
+			return &settings, nil
+		}
+		return assistant(ctx, user, access)
+	}
+	gateway := NewGateway(reg, deps)
 	runtime := NewAgentToolRuntime(gateway)
 	for _, cause = range internalErrors {
 		results := map[string]agent.ToolRuntimeResult{}

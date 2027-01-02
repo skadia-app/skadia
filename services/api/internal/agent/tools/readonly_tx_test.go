@@ -239,6 +239,7 @@ var answersWithoutReader = map[string]string{
 	"gear_summary":                  "reads the account's gear totals through the main pool",
 	"get_agent_capability_manifest": "describes the tools, reads no data",
 	"get_agent_service_status":      "reports the state of the routing services; reads the routing profile through the main pool",
+	"get_change_status":             "reads the changes of the calling program through a service bound to the account",
 	"get_isochrone":                 "searches the loaded routing graph, reads no database",
 	"get_routing_coverage":          "checks routing files; reads the routing profile through the main pool",
 	"list_routing_profiles":         "reads the routing profiles through the main pool",

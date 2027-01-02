@@ -6,17 +6,17 @@ activities
   aggregate_time_series | read | everyone | activities | none | - | - | -
   compare_periods | read | everyone | activities | none | - | - | -
   get_activity_detail | read | everyone | activities | suggested_gear | - | - | -
-  get_background_job_status | read | everyone | activities | none | - | - | -
+  get_background_job_status | read | everyone | activities | none | - | - | own description
   preview_activity_selection | preview | chat | activities | none | - | - | -
   query_activities | read | everyone | activities | none | - | - | -
   query_records | read | everyone | activities | none | - | - | -
-  rename_activity | write | everyone | activities | none | one object | - | -
+  rename_activity | write | everyone | activities | none | one object | - | own description
   start_recompute_activities | write | everyone | activities | none | counted objects, broad | preview_activity_selection | -
-  update_activity_metadata | write | everyone | activities | none | one object | - | -
+  update_activity_metadata | write | everyone | activities | none | one object | - | own description
 
 routing
   analyze_route_points | read | everyone | planning | external | - | get_agent_service_status, resolve_route_place | -
-  create_routing_profile_variant | write | everyone | planning | none | one object | - | -
+  create_routing_profile_variant | write | everyone | planning | none | one object | - | own description
   geocode_place | read | everyone | routes | external | - | get_agent_service_status | own description
   get_agent_service_status | read | everyone | public | external unless the arguments rule it out | - | - | -
   get_isochrone | read | everyone | public | none | - | get_agent_service_status, resolve_route_place | one at a time
@@ -53,7 +53,7 @@ gear
   query_gear_maintenance | read | everyone | gear | suggested_gear | - | - | -
   record_gear_service_event | write | everyone | gear | none | one object | gear_component_detail | -
   retire_gear | write | everyone | gear | none | one object | - | -
-  set_activity_gear | write | everyone | gear | none | one object | - | -
+  set_activity_gear | write | everyone | gear | none | one object | - | own description
   update_gear_component_status | write | everyone | gear | none | one object | gear_component_detail | -
   update_gear_default_predicates | write | everyone | gear | none | one object, broad | - | -
   update_gear_metadata | write | everyone | gear | none | one object | - | -
@@ -69,25 +69,25 @@ health_training
   get_analytics | read | everyone | activities for analysis=clustering, health for analysis=correlations, health for analysis=readiness | none | - | - | -
   get_health_status | read | everyone | health | none | - | - | -
   get_training_load | read | everyone | health | none | - | - | -
-  record_health_metric | write | everyone | health | none | one object | - | -
+  record_health_metric | write | everyone | health | none | one object | - | own description
 
 automation_tags
-  apply_automation_rule_retroactively | write | everyone | tags | none | several objects, broad | dry_run_rule | -
+  apply_automation_rule_retroactively | write | everyone | tags | none | several objects, broad | dry_run_rule | own description
   bulk_tag_activities | write | everyone | activities | none | counted objects | preview_activity_selection | -
-  create_automation_rule | write | everyone | tags | none | one object, broad | - | -
-  create_tag | write | everyone | tags | none | one object | - | -
-  delete_automation_rule | destructive write | everyone | tags | none | one object | - | -
-  delete_tag | destructive write | everyone | tags | none | one object | - | -
-  disable_automation_rule | write | everyone | tags | none | one object | - | -
+  create_automation_rule | write | everyone | tags | none | one object, broad | - | own description
+  create_tag | write | everyone | tags | none | one object | - | own description
+  delete_automation_rule | destructive write | everyone | tags | none | one object | - | own description
+  delete_tag | destructive write | everyone | tags | none | one object | - | own description
+  disable_automation_rule | write | everyone | tags | none | one object | - | own description
   dry_run_rule | preview | everyone | tags, activities | none | - | - | own description
-  enable_automation_rule | write | everyone | tags | none | one object, broad | - | -
+  enable_automation_rule | write | everyone | tags | none | one object, broad | - | own description
   get_activity_tags | read | everyone | activities, tags | none | - | - | -
   list_automation_rules | read | everyone | tags | none | - | - | own description
   list_tags | read | everyone | tags | none | - | - | -
-  merge_tags | destructive write | everyone | tags | none | several objects | - | -
-  tag_activity | write | everyone | activities | none | one object | - | -
-  update_automation_rule | write | everyone | tags | none | one object, broad | - | -
-  update_tag | write | everyone | tags | none | one object | - | -
+  merge_tags | destructive write | everyone | tags | none | several objects | - | own description
+  tag_activity | write | everyone | activities | none | one object | - | own description
+  update_automation_rule | write | everyone | tags | none | one object, broad | - | own description
+  update_tag | write | everyone | tags | none | one object | - | own description
 
 geo
   query_activity_geo_context | read | everyone | activities | external | - | - | -
@@ -98,6 +98,7 @@ geo
 
 capabilities
   get_agent_capability_manifest | read | chat | public | none | - | - | -
+  get_change_status | read | external | public | none | - | - | -
 
 other
   describe_sql | read | external | sql | none | - | - | -

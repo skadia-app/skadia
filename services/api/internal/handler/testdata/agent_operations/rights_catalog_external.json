@@ -1,0 +1,47 @@
+{
+  "external_write_areas": [
+    {
+      "id": "activities",
+      "tools": [
+        {
+          "name": "rename_activity",
+          "approval": "never",
+          "requires_areas": [
+            "activities"
+          ],
+          "available": true
+        },
+        {
+          "name": "tag_activity",
+          "approval": "never",
+          "requires_areas": [
+            "activities",
+            "tags"
+          ],
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "tags",
+      "tools": [
+        {
+          "name": "create_automation_rule",
+          "approval": "sometimes",
+          "requires_areas": [
+            "tags"
+          ],
+          "available": true
+        },
+        {
+          "name": "delete_tag",
+          "approval": "always",
+          "requires_areas": [
+            "tags"
+          ],
+          "available": true
+        }
+      ]
+    }
+  ]
+}
