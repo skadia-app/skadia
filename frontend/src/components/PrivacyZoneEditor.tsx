@@ -124,6 +124,13 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
     },
   })
 
+  /** The own pin of a stored polygon, as long as it lies inside the outline on the map. */
+  function storedPinInside(outline: [number, number][]): [number, number] | null {
+    if (zone?.zone_type !== 'polygon') return null
+    const pin: [number, number] = [zone.lng, zone.lat]
+    return pointInPolygon(pin, outline) ? pin : null
+  }
+
   function buildPolygonGeoJSON(points: [number, number][]): string {
     // GeoJSON polygons need a closed ring: first point == last point
     const ring = [...points, points[0]]
@@ -184,8 +191,8 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
       // Polygon mode
       if (polygonPoints.length < 3 || !polygonClosed) return
       const polygonGeoJSON = buildPolygonGeoJSON(polygonPoints)
-      // If no offset pin, use centroid as the stored lat/lng.
-      const [finalLng, finalLat] = offsetPinEnabled ? [saveLng, saveLat] : centroid(polygonPoints)
+      const ownPin = resetPinToCenter ? null : storedPinInside(polygonPoints)
+      const [finalLng, finalLat] = offsetPinEnabled ? [saveLng, saveLat] : (ownPin ?? centroid(polygonPoints))
       // The response can round the vertices. Sending them back would move the boundary.
       if (zone?.zone_type === 'polygon' && polygonGeoJSON === buildPolygonGeoJSON(parseInitialPolygon())) {
         const pin = offsetPinEnabled || resetPinToCenter ? { lat: finalLat, lng: finalLng } : {}
@@ -516,9 +523,9 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
     const map = mapRef.current
     if (!map) return
     if (offsetPinEnabled) {
-      // Show pin at current zone center
-      const initLat = zoneMode === 'circle' ? lat : polygonPoints.length >= 3 ? centroid(polygonPoints)[1] : lat
-      const initLng = zoneMode === 'circle' ? lng : polygonPoints.length >= 3 ? centroid(polygonPoints)[0] : lng
+      // Without a pin of its own the zone gets one at its center.
+      const hasArea = zoneMode === 'polygon' && polygonPoints.length >= 3
+      const [initLng, initLat] = hasArea ? (storedPinInside(polygonPoints) ?? centroid(polygonPoints)) : [lng, lat]
       setPinLat(initLat)
       setPinLng(initLng)
       pinLatRef.current = initLat

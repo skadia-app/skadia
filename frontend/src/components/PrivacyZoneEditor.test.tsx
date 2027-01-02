@@ -721,6 +721,36 @@ describe('PrivacyZoneEditor save requests', () => {
     })
   })
 
+  it.each(['untouched', 'switched on'])(
+    'keeps the stored point of a polygon whose outline changes, offset pin %s',
+    async pin => {
+      const ring = [
+        [20, 10],
+        [22, 10],
+        [22, 12],
+        [20, 12],
+        [20, 10],
+      ]
+      const polygon = JSON.stringify({ type: 'Polygon', coordinates: [ring] })
+      editor({ ...zone, zone_type: 'polygon', polygon, lat: 10.5, lng: 20.5 })
+      load()
+      if (pin === 'switched on') {
+        fireEvent.click(screen.getByRole('switch', { name: 'privacyZones.editor.enableOffsetPin' }))
+      }
+      const corner = mocks.markers.at(pin === 'switched on' ? -2 : -1)!
+      act(() => {
+        corner.handlers.get('dragstart')!()
+        corner.setLngLat([20, 13])
+        corner.handlers.get('drag')!()
+        corner.handlers.get('dragend')!()
+      })
+      save()
+      await waitFor(() => expect(mocks.apiClient).toHaveBeenCalledOnce())
+      expect(mocks.apiClient.mock.lastCall![1].body).toMatchObject({ lat: 10.5, lng: 20.5, zone_type: 'polygon' })
+      expect(mocks.apiClient.mock.lastCall![1].body.polygon).toContain('[20,13]')
+    },
+  )
+
   it.each([false, true])('sends the polygon and centroid only when drawing a new shape (editing=%s)', async editing => {
     const ring = [
       [20, 10],
