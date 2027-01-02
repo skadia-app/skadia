@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
 type GearMaintenanceFilter struct {
@@ -36,9 +37,9 @@ func (f GearMaintenanceFilter) args(userID string) pgx.StrictNamedArgs {
 // display limit. GREATEST alone would turn missing readings into zero.
 // Rank using decimal representations so even extreme finite thresholds
 // cannot overflow float division. Only the displayed ratio is rounded.
-const maintenanceEvaluationSQL = `
+var maintenanceEvaluationSQL = `
 WITH matched_gear AS (
-	SELECT id, name
+	SELECT id, name, ` + workshop.ProposalStatusSQL("") + ` AS gear_review_status
 	FROM gear
 	WHERE user_id = @user_id
 	  AND (@gear_id::uuid IS NULL OR id = @gear_id)
@@ -46,7 +47,8 @@ WITH matched_gear AS (
 	  AND (@gear_pattern::text = '' OR name ILIKE @gear_pattern ESCAPE '\')
 	  AND (@include_retired OR status != 'retired')
 ), components AS (
-	SELECT gc.id AS component_id, gc.gear_id, g.name AS gear_name, gc.name AS component_name,
+	SELECT gc.id AS component_id, gc.gear_id, g.name AS gear_name, g.gear_review_status, gc.name AS component_name,
+	       ` + workshop.ProposalStatusSQL("gc") + ` AS review_status,
 	       gc.type AS component_type, gc.status, gc.is_retired, gc.installed_at, gc.removed_at,
 	       gc.total_distance_m, gc.total_time_s, gc.total_moving_time_s, gc.total_activities,
 	       gc.total_elevation_gain_m, gc.total_elevation_loss_m
@@ -182,7 +184,8 @@ var maintenancePageSQL = maintenanceEvaluationSQL + `, ranked AS (
 	SELECT json_agg(json_build_object(
 		'Fields', json_build_object(
 			'component_id', p.component_id, 'component_name', component_name, 'component_type', component_type,
-			'gear_id', gear_id, 'gear_name', gear_name, 'status', status, 'is_retired', is_retired,
+			'gear_id', gear_id, 'gear_name', gear_name, 'status', status,
+			'review_status', review_status, 'gear_review_status', gear_review_status, 'is_retired', is_retired,
 			'total_distance_km', round(((` + finiteSQL("total_distance_m") + `)/1000)::numeric, 1),
 			'total_elevation_gain_m', ` + finiteSQL("total_elevation_gain_m") + `,
 			'total_activities', total_activities,

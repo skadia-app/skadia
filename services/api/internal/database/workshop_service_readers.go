@@ -101,6 +101,9 @@ func (db *DB) ListServiceEvents(ctx context.Context, owner, part string) ([]mode
 type ServiceHistoryEntry struct {
 	model.GearServiceEvent
 	GearID, ItemName, ItemType string
+	// ReviewStatus is set only for suggested equipment, see
+	// workshop.ProposalStatusSQL.
+	ReviewStatus *string
 }
 
 // GetServiceHistory lists the work done on one part, or on the gear and the
@@ -165,7 +168,7 @@ func (e ServiceHistoryEntry) at() time.Time {
 }
 
 func readServiceHistory(ctx context.Context, tx pgx.Tx, owner, gearID, componentID string) ([]ServiceHistoryEntry, error) {
-	rows, err := tx.Query(ctx, `SELECT `+serviceEventSelectCols+`,c.name,c.type
+	rows, err := tx.Query(ctx, `SELECT `+serviceEventSelectCols+`,c.name,c.type,`+workshop.ProposalStatusSQL("c")+`
  FROM gear_service_events e JOIN gear_components c ON c.id=e.component_id
  WHERE c.user_id=$1 AND CASE WHEN $3<>'' THEN c.id::text=$3 ELSE c.gear_id::text=$2 END
  ORDER BY e.performed_at DESC`, owner, gearID, componentID)
@@ -173,7 +176,7 @@ func readServiceHistory(ctx context.Context, tx pgx.Tx, owner, gearID, component
 		return nil, fmt.Errorf("read service history: %w", err)
 	}
 	return scanList(rows, func(e *ServiceHistoryEntry, row pgx.Row) error {
-		return row.Scan(append(serviceEventFields(&e.GearServiceEvent), &e.ItemName, &e.ItemType)...)
+		return row.Scan(append(serviceEventFields(&e.GearServiceEvent), &e.ItemName, &e.ItemType, &e.ReviewStatus)...)
 	}, "service event", "service history")
 }
 

@@ -117,21 +117,47 @@ func TestCreateGearWithDefaultPredicatesIsBroad(t *testing.T) {
 func TestRegistryResultHasForeignText(t *testing.T) {
 	reg := NewRegistry()
 	RegisterAll(reg)
+	own := map[string]any{"gear": []map[string]any{{"name": "Road"}}}
+	suggested := map[string]any{"gear": []map[string]any{{"name": "Road"}, {"name": "Offer", "review_status": "rejected"}}}
 	cases := []struct {
-		tool string
-		args string
-		want bool
+		tool, args string
+		result     any
+		want       bool
 	}{
-		{"get_gear_documents", `{}`, true},
-		{"query_activities", `{}`, false},
-		{"resolve_entity", `{"entity_type":"gear"}`, false},
-		{"resolve_entity", `{"entity_type":"segment"}`, true},
-		{"update_gear_metadata", `{}`, false},
-		{"no_such_tool", `{}`, true},
+		{"get_gear_documents", `{}`, nil, true},
+		{"query_activities", `{}`, suggested, false},
+		{"gear_list", `{}`, own, false},
+		{"gear_list", `{}`, suggested, true},
+		{"gear_list", `{}`, nil, false},
+		{"gear_list", `{}`, func() {}, true},
+		{"get_activity_detail", `{}`, map[string]any{"activity": map[string]any{"gear_name": "Offer", "gear_review_status": "pending_review"}}, true},
+		{"resolve_entity", `{"entity_type":"gear"}`, own, false},
+		{"resolve_entity", `{"entity_type":"gear"}`, suggested, true},
+		{"resolve_entity", `{"entity_type":"segment"}`, own, true},
+		{"update_gear_metadata", `{}`, suggested, false},
+		{"no_such_tool", `{}`, own, true},
 	}
 	for _, tc := range cases {
-		if got := RegistryResultHasForeignText(reg, tc.tool, json.RawMessage(tc.args)); got != tc.want {
+		if got := RegistryResultHasForeignText(reg, tc.tool, json.RawMessage(tc.args), tc.result); got != tc.want {
 			t.Errorf("RegistryResultHasForeignText(%s, %s) = %v, want %v", tc.tool, tc.args, got, tc.want)
+		}
+	}
+	// A stored finding only narrows tools whose result decides.
+	for _, tc := range []struct {
+		tool, args             string
+		withFinding, withoutIt bool
+	}{
+		{"gear_list", `{}`, false, true},
+		{"resolve_entity", `{"entity_type":"gear"}`, false, true},
+		{"query_activities", `{}`, false, false},
+		{"get_gear_documents", `{}`, true, true},
+		{"no_such_tool", `{}`, true, true},
+	} {
+		if got := RegistryStoredResultHasForeignText(reg, tc.tool, json.RawMessage(tc.args), true); got != tc.withFinding {
+			t.Errorf("stored %s with a finding = %v", tc.tool, got)
+		}
+		if got := RegistryStoredResultHasForeignText(reg, tc.tool, json.RawMessage(tc.args), false); got != tc.withoutIt {
+			t.Errorf("stored %s without a finding = %v", tc.tool, got)
 		}
 	}
 }

@@ -462,7 +462,7 @@ func fitActivityDetail(data map[string]any, try func(any) bool) bool {
 		"moving_time_s", "duration_s",
 		"photo_count", "geo_tag_count", "visited_country_codes",
 		"recording_group_id", "parent_id", "is_group_secondary", "is_secondary", "is_fusion_source", "visibility", "excluded_from_stats",
-		"weather_condition", "weather_temp_c", "gear_name", "tss", "avg_speed_ms",
+		"weather_condition", "weather_temp_c", "gear_name", "gear_review_status", "tss", "avg_speed_ms",
 		"max_heart_rate", "avg_heart_rate", "avg_power_w",
 	}
 	for _, key := range omitOrder {

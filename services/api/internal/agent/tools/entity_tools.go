@@ -73,7 +73,7 @@ func FindGearTool() *Tool {
 		Name:                "find_gear",
 		Group:               GroupGear,
 		Rights:              rightsIn(agent.ScopeGear),
-		ForeignText:         ForeignTextNone,
+		ForeignText:         ForeignTextSuggestedGear,
 		Description:         "Find user-owned gear by name and optional type, returning IDs suitable for gear write tools.",
 		ExternalDescription: "Find user-owned gear by name and optional type. The IDs fit the other gear tools.",
 		InputSchema:         json.RawMessage(`{"type":"object","required":["query"],"properties":{"query":{"type":"string","minLength":1},"type":{"type":"string"},"include_retired":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":20}},"additionalProperties":false}`),
@@ -119,7 +119,7 @@ func executeResolveEntity(ctx context.Context, deps *Deps, userID string, raw js
 		params = []any{userID, query, limit}
 	case "gear":
 		sql = `
-			SELECT id::text, name, 'gear' AS entity_type, type, status, is_retired
+			SELECT id::text, name, 'gear' AS entity_type, type, status, is_retired, ` + workshop.ProposalStatusSQL("") + ` AS review_status
 			FROM gear
 			WHERE user_id = $1 AND ` + workshop.NotConvertedSQL + ` AND name ILIKE $2
 			ORDER BY is_retired ASC, name ASC
@@ -166,6 +166,9 @@ func executeResolveEntity(ctx context.Context, deps *Deps, userID string, raw js
 			delete(row, "title")
 		}
 	}
+	if args.EntityType == "gear" {
+		dropMissingProposal(rows...)
+	}
 	return map[string]any{"entity_type": args.EntityType, "query": strings.TrimSpace(args.Query), "matches": rows, "count": len(rows)}, nil
 }
 
@@ -205,7 +208,7 @@ func executeFindGear(ctx context.Context, deps *Deps, userID string, raw json.Ra
 		if gear, err = collectToolRows(rows); err != nil {
 			return err
 		}
-		dropMissingProposal(gear)
+		dropMissingProposal(gear...)
 		_, err = nameEntryKinds(ctx, tx, userID, gear)
 		return err
 	}); err != nil {
@@ -247,12 +250,14 @@ func boundedLimit(value *int, fallback, max int) int {
 	return *value
 }
 
-// dropMissingProposal leaves the mark of suggested gear only in rows
-// that have it.
-func dropMissingProposal(rows []map[string]any) {
+// dropMissingProposal leaves the marks of suggested gear only in rows that
+// have them.
+func dropMissingProposal(rows ...map[string]any) {
 	for _, row := range rows {
-		if row["review_status"] == nil {
-			delete(row, "review_status")
+		for _, key := range suggestedGearKeys {
+			if row[key] == nil {
+				delete(row, key)
+			}
 		}
 	}
 }

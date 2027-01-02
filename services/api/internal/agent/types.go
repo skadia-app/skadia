@@ -15,6 +15,9 @@ type ChatRequest struct {
 	Message   string               `json:"message"`
 	History   []ChatHistoryMessage `json:"history,omitempty"`
 	IsAdmin   bool                 `json:"-"`
+	// EarlierToolCalls loads every stored tool call of the session, also of
+	// messages that History leaves out. Nil means History has them all.
+	EarlierToolCalls func(context.Context) ([]HistoryToolCall, error) `json:"-"`
 	// PreviousTurnTools lists the tools called in the session's previous
 	// assistant turn; index and domains mode preload them.
 	PreviousTurnTools []string `json:"-"`
@@ -54,6 +57,9 @@ type HistoryToolCall struct {
 	// NotExecuted is set when the stored call never reached the tool
 	// runtime; its result holds no tool output.
 	NotExecuted bool `json:"not_executed,omitempty"`
+	// NoForeignText is set when the whole result had no third-party text.
+	// Calls stored before this was recorded have none.
+	NoForeignText bool `json:"no_foreign_text,omitempty"`
 }
 
 const (
@@ -151,6 +157,8 @@ type SSEEvent struct {
 	// per-step limit). It is stored with the call, so the write-trust check
 	// of later turns does not count the call as a tool result.
 	NotExecuted bool `json:"-"`
+	// NoForeignText is that of the result and is stored with the call as well.
+	NoForeignText bool `json:"-"`
 	// StopReason tells in chat.done why the tool loop ended
 	// (StopReasonCompleted or StopReasonHopLimit).
 	StopReason    string      `json:"stop_reason,omitempty"`

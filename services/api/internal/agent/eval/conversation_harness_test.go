@@ -194,13 +194,13 @@ func (r *fixtureToolRuntime) ToolCatalog(ctx context.Context, req agent.ToolCata
 }
 
 // ResultHasForeignText classifies results like the production runtime.
-func (r *fixtureToolRuntime) ResultHasForeignText(toolName string, args json.RawMessage) bool {
-	return tools.RegistryResultHasForeignText(r.reg, toolName, args)
+func (r *fixtureToolRuntime) ResultHasForeignText(toolName string, args json.RawMessage, cleared bool) bool {
+	return tools.RegistryStoredResultHasForeignText(r.reg, toolName, args, cleared)
 }
 
 func (r *fixtureToolRuntime) Execute(ctx context.Context, req agent.ToolRuntimeRequest, sink agent.SSESink) (agent.ToolRuntimeResult, error) {
 	result, err := r.execute(ctx, req, sink)
-	result.NoForeignText = !r.ResultHasForeignText(req.ToolName, req.Args)
+	result.NoForeignText = !tools.RegistryResultHasForeignText(r.reg, req.ToolName, req.Args, result.Result)
 	return result, err
 }
 
@@ -784,7 +784,7 @@ func storedHistory(events []agent.SSEEvent) ([]agent.HistoryToolCall, [][]agent.
 		if len(args) == 0 {
 			args = c.Args
 		}
-		calls = append(calls, agent.HistoryToolCall{Tool: c.Tool, Args: args, NotExecuted: c.NotExecuted})
+		calls = append(calls, agent.HistoryToolCall{Tool: c.Tool, Args: args, NotExecuted: c.NotExecuted, NoForeignText: c.NoForeignText})
 	}
 	return calls, agent.StoredToolSteps(stored)
 }

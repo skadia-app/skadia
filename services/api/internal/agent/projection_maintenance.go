@@ -45,7 +45,7 @@ func fitMaintenance(data map[string]any, try func(any) bool) bool {
 		c, _ := item.(map[string]any)
 		keys := []string{"component_id", "gear_id", "interval_count"}
 		if names {
-			keys = append(keys, "component_name", "gear_name")
+			keys = append(keys, "component_name", "gear_name", "review_status", "gear_review_status")
 		}
 		out := pickFields(c, keys...)
 		intervals, _ := c["intervals"].([]any)

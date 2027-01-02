@@ -214,7 +214,7 @@ func GetGearStatsTool() *Tool {
 		Name:        "get_gear_stats",
 		Group:       GroupGear,
 		Rights:      rightsIn(agent.ScopeGear),
-		ForeignText: ForeignTextNone,
+		ForeignText: ForeignTextSuggestedGear,
 		Description: "Retrieve gear/equipment statistics: name, type, brand, model, total distance, total activities, and status.",
 		InputSchema: getGearStatsInputSchema,
 		Permission:  PermissionRead,
@@ -229,7 +229,7 @@ func GetGearForActivityTool() *Tool {
 		Name:        "get_gear_for_activity",
 		Group:       GroupGear,
 		Rights:      rightsIn(agent.ScopeGear),
-		ForeignText: ForeignTextNone,
+		ForeignText: ForeignTextSuggestedGear,
 		Description: "Retrieve the primary gear/equipment used in a specific activity.",
 		InputSchema: getGearForActivityInputSchema,
 		Permission:  PermissionRead,
@@ -261,7 +261,7 @@ func GearListTool() *Tool {
 		Name:        "gear_list",
 		Group:       GroupGear,
 		Rights:      rightsIn(agent.ScopeGear),
-		ForeignText: ForeignTextNone,
+		ForeignText: ForeignTextSuggestedGear,
 		Description: "List the user's gear items with usage totals, optionally filtered by status, type prefix, or scope.",
 		InputSchema: gearListInputSchema,
 		Permission:  PermissionRead,
@@ -276,7 +276,7 @@ func GearComponentDetailTool() *Tool {
 		Name:        "gear_component_detail",
 		Group:       GroupGear,
 		Rights:      rightsIn(agent.ScopeGear),
-		ForeignText: ForeignTextNone,
+		ForeignText: ForeignTextSuggestedGear,
 		Description: "List components attached to a gear item with their usage totals.",
 		InputSchema: gearComponentDetailInputSchema,
 		Permission:  PermissionRead,
@@ -291,7 +291,7 @@ func GearServiceEventsTool() *Tool {
 		Name:        "gear_service_events",
 		Group:       GroupGear,
 		Rights:      rightsIn(agent.ScopeGear),
-		ForeignText: ForeignTextNone,
+		ForeignText: ForeignTextSuggestedGear,
 		Description: "List service and maintenance events for a gear item's components.",
 		InputSchema: gearServiceEventsInputSchema,
 		Permission:  PermissionRead,
@@ -321,7 +321,7 @@ func QueryGearMaintenanceTool() *Tool {
 		Name:        "query_gear_maintenance",
 		Group:       GroupGear,
 		Rights:      rightsIn(agent.ScopeGear),
-		ForeignText: ForeignTextNone,
+		ForeignText: ForeignTextSuggestedGear,
 		Description: "Count maintenance intervals, urgent first. Two per component. With component_id: 20, interval_offset allowed, offset zero. Retired excluded by default.",
 		InputSchema: gearMaintenanceInputSchema,
 		Permission:  PermissionRead,
@@ -436,7 +436,7 @@ func executeGetGearForActivity(ctx context.Context, deps *Deps, userID string, a
 		return tx.QueryRow(ctx, `
 			SELECT g.id::text, g.name, g.type, g.brand, g.model,
 			       ROUND((g.total_distance_m / 1000.0)::numeric, 0)::double precision AS total_distance_km,
-			       g.total_activities, g.status
+			       g.total_activities, g.status, `+workshop.ProposalStatusSQL("g")+`
 			  FROM gear g
 			  JOIN activity_gear_assignments aga
 			    ON aga.gear_id = g.id
@@ -448,7 +448,7 @@ func executeGetGearForActivity(ctx context.Context, deps *Deps, userID string, a
 			 WHERE a.id = $1
 			   AND a.user_id = $2`,
 			req.ActivityID, userID,
-		).Scan(&row.ID, &row.Name, &row.Type, &row.Brand, &row.Model, &row.TotalDistanceKM, &row.TotalActivities, &row.Status)
+		).Scan(&row.ID, &row.Name, &row.Type, &row.Brand, &row.Model, &row.TotalDistanceKM, &row.TotalActivities, &row.Status, &row.ReviewStatus)
 	})
 	if err == nil {
 		return map[string]any{"gear": row.mapValue()}, nil
@@ -553,7 +553,7 @@ func executeGearComponentDetail(ctx context.Context, deps *Deps, userID string, 
 			SELECT gc.id::text, gc.name, gc.type, gc.brand, gc.model, gc.is_retired, gc.status,
 			       ROUND((gc.total_distance_m / 1000.0)::numeric, 1)::double precision AS total_distance_km,
 			       gc.total_elevation_gain_m, gc.total_time_s,
-			       gc.installed_at::text, gc.removed_at::text
+			       gc.installed_at::text, gc.removed_at::text, `+workshop.ProposalStatusSQL("gc")+`
 			  FROM gear_components gc
 			 WHERE `+strings.Join(conditions, " AND ")+`
 			 ORDER BY gc.name`, params...)
@@ -620,7 +620,7 @@ func executeGearServiceEvents(ctx context.Context, deps *Deps, userID string, ar
 		} else {
 			event["component_id"] = e.ComponentID
 		}
-		events = append(events, event)
+		events = append(events, withProposal(event, e.ReviewStatus))
 	}
 	return map[string]any{"events": events, "count": len(events)}, nil
 }
@@ -742,6 +742,7 @@ func executeQueryGearMaintenance(ctx context.Context, deps *Deps, userID string,
 	alerts := []map[string]any{}
 	for _, c := range page.Components {
 		row := c.Fields
+		dropMissingProposal(row)
 		row["total_time_s"] = nil
 		if c.TotalTimeS != nil {
 			row["total_time_s"] = *c.TotalTimeS
@@ -777,6 +778,8 @@ func executeQueryGearMaintenance(ctx context.Context, deps *Deps, userID string,
 			if reported != nil {
 				alert["reported_status"] = reported
 			}
+			alert["review_status"], alert["gear_review_status"] = row["review_status"], row["gear_review_status"]
+			dropMissingProposal(alert)
 			alerts = append(alerts, alert)
 		}
 	}
@@ -900,14 +903,15 @@ func scanGearComponentRows(rows pgx.Rows) ([]map[string]any, error) {
 		var (
 			id, name, typeKey, status            string
 			brand, model, installedAt, removedAt *string
+			reviewStatus                         *string
 			isRetired                            bool
 			totalDistanceKM, totalElevationGainM float64
 			totalTimeS                           int64
 		)
-		if err := rows.Scan(&id, &name, &typeKey, &brand, &model, &isRetired, &status, &totalDistanceKM, &totalElevationGainM, &totalTimeS, &installedAt, &removedAt); err != nil {
+		if err := rows.Scan(&id, &name, &typeKey, &brand, &model, &isRetired, &status, &totalDistanceKM, &totalElevationGainM, &totalTimeS, &installedAt, &removedAt, &reviewStatus); err != nil {
 			return nil, fmt.Errorf("scan gear components: %w", err)
 		}
-		out = append(out, map[string]any{
+		out = append(out, withProposal(map[string]any{
 			"id":                     id,
 			"name":                   name,
 			"type":                   typeKey,
@@ -920,7 +924,7 @@ func scanGearComponentRows(rows pgx.Rows) ([]map[string]any, error) {
 			"total_time_s":           totalTimeS,
 			"installed_at":           nullableString(installedAt),
 			"removed_at":             nullableString(removedAt),
-		})
+		}, reviewStatus))
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("scan gear components: %w", err)

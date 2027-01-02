@@ -51,6 +51,9 @@ type StoredToolCall struct {
 	// agent.SSEEvent.NotExecuted); the write-trust check skips it. Removed
 	// from the messages API like the replay fields.
 	NotExecuted bool `json:"not_executed,omitempty"`
+	// NoForeignText says that the whole result had no third-party text. The
+	// write-trust check reads it. Removed from the messages API as well.
+	NoForeignText bool `json:"no_foreign_text,omitempty"`
 }
 
 // StoreToolEvent is shared by persistence and offline conversations. A
@@ -72,6 +75,8 @@ func StoreToolEvent(calls []StoredToolCall, e SSEEvent) []StoredToolCall {
 	call.Result = sanitizePersistedToolSummary(e.Summary)
 	call.ModelResult = sanitizePersistedToolSummary(e.ModelResult)
 	call.NotExecuted = e.NotExecuted
+	identified := e.ToolCallID != "" || e.CallIndex != 0
+	call.NoForeignText = e.NoForeignText && identified
 	for i := len(calls) - 1; i >= 0; i-- {
 		c := &calls[i]
 		if c.CallIndex != e.CallIndex || c.Tool != e.Tool || c.ID != e.ToolCallID {
@@ -81,7 +86,8 @@ func StoreToolEvent(calls []StoredToolCall, e SSEEvent) []StoredToolCall {
 			break
 		}
 		c.ResultStatus, c.Result, c.ModelResult = call.ResultStatus, call.Result, call.ModelResult
-		c.NotExecuted = e.NotExecuted && (e.ToolCallID != "" || e.CallIndex != 0)
+		c.NotExecuted = e.NotExecuted && identified
+		c.NoForeignText = call.NoForeignText
 		return calls
 	}
 	return append(calls, call)
@@ -102,7 +108,7 @@ func StoredToolSteps(calls []StoredToolCall) [][]HistoryToolCall {
 		if _, seen := byStep[call.Step]; !seen {
 			steps = append(steps, call.Step)
 		}
-		byStep[call.Step] = append(byStep[call.Step], HistoryToolCall{Structured: call.Outcome != "", Tool: call.Tool, Args: call.ModelArgs, Result: call.ModelResult, NotExecuted: call.NotExecuted})
+		byStep[call.Step] = append(byStep[call.Step], HistoryToolCall{Structured: call.Outcome != "", Tool: call.Tool, Args: call.ModelArgs, Result: call.ModelResult, NotExecuted: call.NotExecuted, NoForeignText: call.NoForeignText})
 	}
 	slices.Sort(steps)
 	out := make([][]HistoryToolCall, 0, len(steps))

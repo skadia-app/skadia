@@ -41,7 +41,7 @@ func newGearReads(t *testing.T) *workshopReads {
 	t.Cleanup(fx.db.ReadonlyPool.Close)
 	reg := NewRegistry()
 	RegisterAll(reg)
-	deps := &Deps{DB: fx.db, Access: accessWith(agent.AccessSettings{ReadScopes: []agent.ReadScope{agent.ScopeGear, agent.ScopeActivities}})}
+	deps := &Deps{DB: fx.db, Access: accessWith(agent.AccessSettings{ReadScopes: []agent.ReadScope{agent.ScopeGear, agent.ScopeActivities, agent.ScopeTags, agent.ScopeRoutes}})}
 	return &workshopReads{gearToolFixture: fx, ctx: dbaccount.Authenticated(t.Context(), fx.userID, true, true),
 		gateway: NewGateway(reg, deps), at: time.Now().UTC().Truncate(time.Second).AddDate(0, 0, -60), ids: map[string]string{}}
 }
@@ -419,6 +419,71 @@ func TestSuggestedGearIsMarked(t *testing.T) {
 			if got, named := row["review_status"]; got != want[row["name"].(string)] || named != (got != nil) {
 				t.Errorf("%s: %v", tool, row)
 			}
+		}
+	}
+}
+
+// Suggested gear comes from documents. A result that names it is marked like
+// text from a document, on every way to its name. All other results are not.
+func TestResultsWithSuggestedGearAreForeign(t *testing.T) {
+	w := newGearReads(t)
+	component := w.insertComponent(t, "Drive", "chain")
+	w.maintenanceExec(t, `INSERT INTO gear_service_events (component_id,description,performed_at) VALUES ($1,'Oiled',now())`, component)
+	w.maintenanceExec(t, `INSERT INTO gear_service_intervals (component_id,name,metric_key,interval_type,interval_value) VALUES ($1,'Oil','distance_m','distance_m',1000)`, component)
+	w.ids["bike"] = w.gearID
+	w.ride(t, 1)
+	w.maintenanceExec(t, `UPDATE gear_components SET total_distance_m=20000 WHERE id=$1`, component)
+	var activity string
+	if err := w.pool.QueryRow(t.Context(), `SELECT activity_id::text FROM activity_gear_assignments WHERE gear_id=$1`, w.gearID).Scan(&activity); err != nil {
+		t.Fatal(err)
+	}
+	other := w.insertUser(t)
+	w.maintenanceExec(t, `INSERT INTO gear (user_id,name,type,scope,review_status) VALUES ($1,'Fixture other','bike','bike','pending_review')`, other)
+
+	gear, part := `{"gear_id":"`+w.gearID+`"}`, `{"component_id":"`+component+`"}`
+	reads := map[string]string{"gear_list": `{}`, "get_gear_stats": `{}`, "find_gear": `{"query":"fixture"}`,
+		"resolve_entity": `{"entity_type":"gear","query":"fixture"}`, "gear_component_detail": gear, "gear_service_events": part,
+		"query_gear_maintenance": part, "get_gear_for_activity": `{"activity_id":"` + activity + `"}`, "get_activity_detail": `{"activity_id":"` + activity + `"}`}
+	check := func(state string, foreign func(tool string) bool) {
+		t.Helper()
+		for tool, args := range reads {
+			result, data, err := w.call(t, tool, args)
+			if err != nil {
+				t.Fatalf("%s: %v", tool, err)
+			}
+			if result.NoForeignText == foreign(tool) || namesSuggestedGear(data) != foreign(tool) {
+				t.Errorf("%s, %s: free of foreign text %t: %v", state, tool, result.NoForeignText, data)
+			}
+		}
+	}
+	alert := func(field string) any {
+		t.Helper()
+		alerts := w.read(t, "query_gear_maintenance", part)["alerts"].([]any)
+		if len(alerts) != 1 {
+			t.Fatalf("alerts: %v", alerts)
+		}
+		return alerts[0].(map[string]any)[field]
+	}
+	check("own gear", func(string) bool { return false })
+	// The list of components and the service history name only the component.
+	onlyPart := func(tool string) bool { return tool == "gear_component_detail" || tool == "gear_service_events" }
+	for _, review := range []string{"pending_review", "rejected"} {
+		w.maintenanceExec(t, `UPDATE gear SET review_status=$2 WHERE id=$1`, w.gearID, review)
+		check("gear "+review, func(tool string) bool { return !onlyPart(tool) })
+		if got := alert("gear_review_status"); got != review {
+			t.Errorf("alert of %s gear: %v", review, got)
+		}
+		w.maintenanceExec(t, `UPDATE gear SET review_status='confirmed' WHERE id=$1`, w.gearID)
+		w.maintenanceExec(t, `UPDATE gear_components SET review_status=$2 WHERE id=$1`, component, review)
+		check("component "+review, func(tool string) bool { return onlyPart(tool) || tool == "query_gear_maintenance" })
+		if got := alert("review_status"); got != review {
+			t.Errorf("alert of a %s component: %v", review, got)
+		}
+		w.maintenanceExec(t, `UPDATE gear_components SET review_status='none' WHERE id=$1`, component)
+	}
+	for entity, query := range map[string]string{"activity": "ride", "tag": "a", "route": "a"} {
+		if result, _, err := w.call(t, "resolve_entity", `{"entity_type":"`+entity+`","query":"`+query+`"}`); err != nil || !result.NoForeignText {
+			t.Errorf("%s: %+v, %v", entity, result, err)
 		}
 	}
 }

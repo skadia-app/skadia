@@ -68,7 +68,7 @@ func TestNoneToolsDoNotReadThirdPartyText(t *testing.T) {
 		if tool.Permission != PermissionRead || tool.ExecuteRead == nil {
 			continue
 		}
-		if tool.ForeignText != ForeignTextNone && tool.ForeignTextFor == nil {
+		if tool.ForeignText == ForeignTextExternal && tool.ForeignTextFor == nil {
 			continue
 		}
 		reviewed[name] = true
