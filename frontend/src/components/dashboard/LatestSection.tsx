@@ -29,6 +29,10 @@ interface Fact {
 /** Whether there is a picture or a curve above the title. */
 export const hasPicture = ({ tour, activity }: Latest) => !!tour || !!activity?.pulse
 
+/** Whether a tour has neither mountains nor much ascent. */
+export const isFlatTour = ({ lines, without_lifts }: LatestTour) =>
+  isFlat(elevationRange(lines)) && (without_lifts.elevation_gain_m ?? 0) <= FLAT_ASCENT_M
+
 /** The newest tour, or else the newest activity. */
 export function LatestSection({ latest: { tour, activity }, className }: { latest: Latest; className?: string }) {
   const { t } = useTranslation()
@@ -64,10 +68,14 @@ function TourFacts({ tour }: { tour: LatestTour }) {
   const { t } = useTranslation()
   const { options, formatDistance, formatElevation } = useUnitFormatters()
   const { distance_m, elevation_gain_m, elevation_loss_m, lifts_deducted: lifts, deducted: any } = tour.without_lifts
-  const flat = isFlat(elevationRange(tour.lines)) && (elevation_gain_m ?? 0) <= FLAT_ASCENT_M
+  const flat = isFlatTour(tour)
+  // Of the two values next to it: the recorded average often includes the breaks.
+  // The time includes lift rides, so without their distance there is none.
+  const shortened = lifts ? lifts.distance : any
+  const speed = !shortened && distance_m && tour.moving_time_s ? distance_m / tour.moving_time_s : 0
 
   // An older server does not tell which values are smaller.
-  const deducted = lifts ? lifts.distance || (!flat && (lifts.ascent || lifts.descent)) : any
+  const deducted = lifts ? lifts.distance || lifts.ascent || (!flat && lifts.descent) : any
 
   return (
     <Facts
@@ -76,11 +84,11 @@ function TourFacts({ tour }: { tour: LatestTour }) {
       facts={[
         !!distance_m && { value: formatDistance(distance_m) },
         flat &&
-          !!tour.avg_speed_ms && {
-            value: formatSpeedValue(tour.avg_speed_ms, tour.sport_type, undefined, options),
+          speed > 0 && {
+            value: formatSpeedValue(speed, tour.sport_type, undefined, options),
             label: t('dashboardPage.onAverage'),
           },
-        !flat && !!elevation_gain_m && { value: formatElevation(elevation_gain_m), label: t('dashboardPage.ascent') },
+        !!elevation_gain_m && { value: formatElevation(elevation_gain_m), label: t('dashboardPage.ascent') },
         !flat && !!elevation_loss_m && { value: formatElevation(elevation_loss_m), label: t('dashboardPage.descent') },
         !!tour.moving_time_s && { value: fmtDuration(tour.moving_time_s, 'hours') },
       ]}

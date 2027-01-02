@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import type { ActivitySummary } from '@/api/activitySummary'
 import { fetchTrackPreviews } from '@/api/heatmap'
+import { cn } from '@/lib/utils'
 import { useAccountToday } from '@/providers/UserProvider'
 import { activityTitle } from './activityFacts'
 import { useMeasureText, type Measure } from './measures'
@@ -17,10 +18,16 @@ import { TrackShape } from './TrackShape'
 export function RecentActivities({
   activities,
   measure,
+  note,
+  columns = 1,
   className,
 }: {
   activities: ActivitySummary[]
   measure: Measure
+  /** A sentence below the heading. */
+  note?: string
+  /** With more than one they stand one after the other in each line. */
+  columns?: 1 | 2 | 3
   className?: string
 }) {
   const { t } = useTranslation()
@@ -58,7 +65,13 @@ export function RecentActivities({
         </Link>
       }
     >
-      <Rows>
+      {note && <p className="text-[15px]/6 text-neutral-600 dark:text-neutral-400">{note}</p>}
+      <Rows
+        className={cn(
+          columns > 1 && 'gap-x-10 md:grid md:grid-cols-2 xl:gap-x-[clamp(36px,3vw,64px)]',
+          columns === 3 && 'xl:grid-cols-3',
+        )}
+      >
         {activities.map(activity => (
           <Row
             key={activity.id}

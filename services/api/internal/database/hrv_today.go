@@ -12,7 +12,8 @@ import (
 
 // HRVToday compares the HRV of the last seven days with what is normal for the
 // account. A value is nil when there are too few days to tell it, which is
-// different from a value of zero.
+// different from a value of zero. Many devices are not read every day, so a single
+// one of the seven days is enough for the mean. Days tells how many there are.
 type HRVToday struct {
 	// MeanMS is the mean of the values of the single days, today included.
 	MeanMS *float64 `json:"mean_ms"`
@@ -41,7 +42,6 @@ type HRVLimits struct {
 const (
 	hrvRecentDays      = 7
 	hrvBaselineDays    = 60
-	hrvMinRecentDays   = 3
 	hrvMinBaselineDays = 7
 )
 
@@ -93,7 +93,7 @@ func newestHRVLimits(readings []model.HealthHRVEntry) *HRVLimits {
 // hrvToday needs the days in ascending order, none after today.
 func hrvToday(days []HRVDay, today time.Time) *HRVToday {
 	day := func(back int) string { return today.AddDate(0, 0, -back).Format(time.DateOnly) }
-	yesterday, firstRecent := day(1), day(hrvRecentDays-1)
+	firstRecent := day(hrvRecentDays - 1)
 
 	result := &HRVToday{Days: make([]HRVTodayDay, hrvRecentDays)}
 	index := make(map[string]int, hrvRecentDays)
@@ -104,14 +104,12 @@ func hrvToday(days []HRVDay, today time.Time) *HRVToday {
 
 	var recentSum, baselineSum float64
 	var recent, baseline int
-	newest := ""
 	for _, d := range days {
 		if d.RmssdMS == nil {
 			continue
 		}
-		newest = d.Day.Format(time.DateOnly)
-		if newest >= firstRecent {
-			result.Days[index[newest]].RmssdMS = d.RmssdMS
+		if date := d.Day.Format(time.DateOnly); date >= firstRecent {
+			result.Days[index[date]].RmssdMS = d.RmssdMS
 			recentSum += *d.RmssdMS
 			recent++
 		} else {
@@ -119,7 +117,7 @@ func hrvToday(days []HRVDay, today time.Time) *HRVToday {
 			baseline++
 		}
 	}
-	if newest < yesterday || recent < hrvMinRecentDays {
+	if recent == 0 {
 		return result
 	}
 	result.MeanMS = new(recentSum / float64(recent))

@@ -7,7 +7,13 @@ export interface Present {
   picture?: boolean
   readiness?: boolean
   hrv?: boolean
-  open?: boolean
+  weight?: boolean
+  /** How many open tasks are shown. */
+  tasks?: number
+  /** In the last seven days. */
+  training?: boolean
+  /** The latest activity is a flat tour. */
+  flat?: boolean
 }
 
 function stored(key: string): Present {
@@ -18,7 +24,10 @@ function stored(key: string): Present {
       picture: known(value?.picture),
       readiness: known(value?.readiness),
       hrv: known(value?.hrv),
-      open: known(value?.open),
+      weight: known(value?.weight),
+      tasks: typeof value?.tasks === 'number' ? value.tasks : undefined,
+      training: known(value?.training),
+      flat: known(value?.flat),
     }
   } catch {
     return {}
@@ -36,7 +45,7 @@ export function useRememberedLayout() {
 }
 
 /** Keeps what is known now for the next visit, and the rest as it was. */
-export function useRemember(key: string, { picture, readiness, hrv, open }: Present) {
+export function useRemember(key: string, { picture, readiness, hrv, weight, tasks, training, flat }: Present) {
   useEffect(() => {
     const before = stored(key)
     try {
@@ -46,11 +55,14 @@ export function useRemember(key: string, { picture, readiness, hrv, open }: Pres
           picture: picture ?? before.picture,
           readiness: readiness ?? before.readiness,
           hrv: hrv ?? before.hrv,
-          open: open ?? before.open,
+          weight: weight ?? before.weight,
+          tasks: tasks ?? before.tasks,
+          training: training ?? before.training,
+          flat: flat ?? before.flat,
         }),
       )
     } catch {
       // Without storage the placeholders start the same each time.
     }
-  }, [key, picture, readiness, hrv, open])
+  }, [key, picture, readiness, hrv, weight, tasks, training, flat])
 }

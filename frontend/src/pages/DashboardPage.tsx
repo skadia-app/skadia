@@ -4,11 +4,11 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { fetchActivities, fetchLatest } from '@/api/activities'
 import { fetchHRVToday, fetchRecentTraining, fetchYearRidge } from '@/api/analytics'
-import { arrange, type Part } from '@/components/dashboard/arrangement'
+import { arrange, type Arrangement, type Part } from '@/components/dashboard/arrangement'
 import { EarlierYears } from '@/components/dashboard/EarlierYears'
 import { FirstSummits } from '@/components/dashboard/FirstSummits'
 import { Hrv } from '@/components/dashboard/Hrv'
-import { hasPicture, LatestSection, PICTURE_SIZE } from '@/components/dashboard/LatestSection'
+import { hasPicture, isFlatTour, LatestSection, PICTURE_SIZE } from '@/components/dashboard/LatestSection'
 import { MEASURES, useMeasure } from '@/components/dashboard/measures'
 import { OpenTasks, useOpenTasks } from '@/components/dashboard/OpenTasks'
 import { Readiness } from '@/components/dashboard/Readiness'
@@ -69,12 +69,19 @@ export default function DashboardPage() {
   })
 
   const mean = hrv.data?.mean_ms ?? null
+  const trained = training.data && training.data.total.activities > 0
+  const flat = latest.data && !!latest.data.tour && isFlatTour(latest.data.tour)
+  const anyWeight = weight.points && weight.points.length > 0
   const anyOpen = open.tasks.length > 0 || open.failed.length > 0
+  const foundTasks = anyOpen ? Math.max(1, Math.min(rows, open.tasks.length)) : 0
   useRemember(key, {
     picture: latest.data && hasPicture(latest.data),
     readiness: readiness.state === 'value' ? true : readiness.state === 'none' ? false : undefined,
     hrv: hrv.data && mean !== null,
-    open: anyOpen || (open.pending ? undefined : false),
+    weight: anyWeight,
+    tasks: open.pending ? undefined : foundTasks,
+    training: trained,
+    flat,
   })
 
   if (recent.data?.total === 0) return <Welcome />
@@ -88,8 +95,9 @@ export default function DashboardPage() {
     (expectsReadiness && remembered.readiness === true) ||
     (readiness.state === 'pending' && remembered.readiness !== false)
   const showHrv = hrv.data ? mean !== null : hrv.isError || remembered.hrv !== false
-  const showOpen = anyOpen || (open.pending && remembered.open !== false)
+  const tasks = open.pending ? Math.max(foundTasks, remembered.tasks ?? rows) : foundTasks
   const health = showReadiness || showHrv
+  const gauges = showReadiness && showHrv ? 2 : health ? 1 : 0
 
   const week = training.data && trainingSums(training.data.total)
   const shownYear = ridge.data?.years.at(0)
@@ -105,21 +113,38 @@ export default function DashboardPage() {
   const switching = { measures, measure, onMeasure: setMeasure }
 
   const shown = latest.data?.tour ?? latest.data?.activity
-  const activities = recent.data?.activities.filter(({ id }) => id !== shown?.id).slice(0, rows)
+  const others = recent.data?.activities.filter(({ id }) => id !== shown?.id)
+  // Without any training one sentence above the further activities is enough.
+  const showTraining = trained ?? (training.isError || remembered.training !== false)
 
   // An error or a list that is still loading takes its place as well.
-  const arrangement = arrange({ picture, health, open: showOpen, recent: activities?.length !== 0 })
+  const arrangement = arrange({
+    picture,
+    gauges,
+    weight: anyWeight ?? (weight.failed || remembered.weight === true),
+    training: showTraining,
+    tasks,
+    recent: others?.length !== 0,
+  })
+  /** Readiness and HRV share the height of the picture. */
+  const filled = picture && gauges === 2
+  /** The further activities have all columns for themselves that are left. */
+  const taken = arrangement.below.find(([part]) => part === 'recent')?.[1]
+  const wide = threeColumns ? taken === 3 || (taken === 2 && !filled && arrangement.below.length === 1) : !showTraining
+  const activities = others?.slice(0, wide ? MANY_ROWS : rows)
+  // Next to both gauges the height of the picture is free, and a flat tour has little to show.
+  const low = filled ? (flat ?? remembered.flat === true) : !arrangement.high
 
   /** In three columns the sections at the side are divided by lines. */
   const side =
     'xl:not-first:border-t xl:not-first:border-neutral-200 xl:not-first:pt-4 xl:dark:not-first:border-neutral-800'
-  const gauge = cn('flex flex-col', picture && health && 'xl:min-h-0 xl:flex-1', side)
+  const gauge = cn('flex flex-col', filled && 'xl:min-h-0 xl:flex-1', side)
   const alone = !(showReadiness && showHrv) && 'md:col-span-2'
 
   const readinessSection =
     showReadiness &&
     (readiness.state === 'pending' ? (
-      <Skeleton key="readiness" className={cn('h-44 xl:h-auto xl:min-h-36 xl:flex-1', alone)} />
+      <Skeleton key="readiness" className={cn('h-44', filled && 'xl:h-auto xl:min-h-36 xl:flex-1', alone)} />
     ) : (
       <Readiness key="readiness" readiness={readiness} className={cn(gauge, alone)} />
     ))
@@ -132,24 +157,27 @@ export default function DashboardPage() {
         <SectionError message={t('dashboardPage.errors.hrv')} onRetry={() => void hrv.refetch()} />
       </div>
     ) : (
-      <Skeleton key="hrv" className={cn('h-44 xl:h-auto xl:min-h-36 xl:flex-1', alone)} />
+      <Skeleton key="hrv" className={cn('h-44', filled && 'xl:h-auto xl:min-h-36 xl:flex-1', alone)} />
     ))
-  const weightSection = (weight.failed || !!weight.points?.length) && (
+  const weightSection = (weight.failed || anyWeight) && (
     <Weight key="weight" weight={weight} className={cn(side, WIDE)} />
   )
   const openSection =
-    showOpen &&
+    tasks > 0 &&
     (anyOpen ? (
-      <OpenTasks key="open" open={open} rows={rows} className={cn(WIDE, !picture && health && 'xl:mt-4')} />
+      <OpenTasks key="open" open={open} rows={rows} className={cn(WIDE, !filled && health && 'xl:mt-4')} />
     ) : (
       <Skeleton key="open" className={cn('h-56', WIDE)} />
     ))
 
+  const besideSide = picture && !filled && arrangement.sideRows === 'first' && arrangement.below.length > 0
   const latestSection = (columns: string): ReactNode =>
     latest.data ? (
-      shown && <LatestSection key="latest" latest={latest.data} className={cn('md:col-span-2', columns)} />
+      shown && (
+        <LatestSection key="latest" latest={latest.data} className={cn('md:col-span-2', columns, besideSide && LOW)} />
+      )
     ) : (
-      <div key="latest" className={cn('flex flex-col md:col-span-2', columns)}>
+      <div key="latest" className={cn('flex flex-col md:col-span-2', columns, besideSide && LOW)}>
         {latest.isPending ? (
           <Skeleton className={cn(picture ? PICTURE_SIZE : 'h-8 max-w-md')} />
         ) : (
@@ -164,7 +192,7 @@ export default function DashboardPage() {
         training={training.data}
         {...switching}
         // Alone at the side it takes the height that is left.
-        className={cn(!(picture && health) && 'xl:max-h-[360px] xl:flex-1', columns)}
+        className={cn(!filled && 'xl:max-h-[360px] xl:flex-1', picture && !filled && health && 'xl:mt-4', columns)}
       />
     ) : training.isPending ? (
       <Skeleton key="training" className={cn('h-56', columns)} />
@@ -176,13 +204,20 @@ export default function DashboardPage() {
   const recentSection = (columns?: string): ReactNode =>
     // Which activities are shown depends on the one above.
     recent.isPending || (activities && latest.isPending) ? (
-      <Skeleton key="recent" className={cn('h-56', columns)} />
+      <Skeleton key="recent" className={cn('h-56', !showTraining && WIDE, columns)} />
     ) : activities ? (
       activities.length > 0 && (
-        <RecentActivities key="recent" activities={activities} measure={measure} className={cn(columns)} />
+        <RecentActivities
+          key="recent"
+          activities={activities}
+          measure={measure}
+          note={showTraining || !training.data ? undefined : t('dashboardPage.noTraining')}
+          columns={wide ? (threeColumns && taken === 3 ? 3 : 2) : 1}
+          className={cn(!showTraining && WIDE, columns)}
+        />
       )
     ) : (
-      <div key="recent" className={cn(columns)}>
+      <div key="recent" className={cn(!showTraining && WIDE, columns)}>
         <SectionError message={t('dashboardPage.errors.recent')} onRetry={() => void recent.refetch()} />
       </div>
     )
@@ -195,7 +230,7 @@ export default function DashboardPage() {
     recent: recentSection,
     open: () => openSection,
   }
-  const sideGap = picture && health ? 'xl:gap-4' : health ? 'xl:gap-6' : 'xl:gap-8'
+  const sideGap = filled ? 'xl:gap-4' : health ? 'xl:gap-6' : 'xl:gap-8'
 
   return (
     <div className="flex flex-col gap-11 xl:gap-8">
@@ -203,12 +238,7 @@ export default function DashboardPage() {
       <div
         className={cn(
           'grid grid-cols-1 gap-x-10 gap-y-11 md:grid-cols-2 xl:grid-cols-3 xl:gap-x-[clamp(36px,3vw,64px)] xl:gap-y-8',
-          // Both rows fit into the window and, where it is high enough, the year below as well.
-          // A low window scrolls instead of squeezing them.
-          picture &&
-            (rows === MANY_ROWS
-              ? 'xl:grid-rows-[clamp(384px,calc(100dvh-610px),820px)_minmax(328px,auto)]'
-              : 'xl:grid-rows-[max(384px,calc(100dvh-348px))_minmax(220px,auto)] xl:[@media(min-height:896px)]:grid-rows-[calc(100dvh-512px)_minmax(220px,auto)]'),
+          picture && pictureRows(arrangement, { filled, low, many: rows === MANY_ROWS }),
           // The side is higher than both rows together.
           !picture && 'xl:grid-rows-[auto_1fr]',
         )}
@@ -218,14 +248,20 @@ export default function DashboardPage() {
         {threeColumns ? (
           <>
             {arrangement.side.length > 0 && (
-              <div className={cn('flex min-h-0 min-w-0 flex-col', sideGap, arrangement.sideGoesOn && 'xl:row-span-2')}>
+              <div
+                className={cn(
+                  'flex min-h-0 min-w-0 flex-col',
+                  sideGap,
+                  arrangement.sideRows === 'both' && 'xl:row-span-2',
+                )}
+              >
                 {arrangement.side.map(part => sections[part]())}
               </div>
             )}
             {arrangement.below.map(([part, columns]) => sections[part](COLUMNS[columns]))}
           </>
         ) : (
-          PARTS.map(part => sections[part]())
+          PARTS.filter(part => part !== 'training' || showTraining).map(part => sections[part]())
         )}
       </div>
 
@@ -245,6 +281,33 @@ export default function DashboardPage() {
         <SectionError message={t('dashboardPage.errors.year')} onRetry={() => void ridge.refetch()} />
       )}
     </div>
+  )
+}
+
+/** The height of a low picture with its title. */
+const LOW = 'xl:h-[clamp(384px,calc(100dvh-512px),460px)]'
+
+/**
+ * The heights of the rows with a picture. Both fit into the window and, where it
+ * is high enough, the year below as well. A low window scrolls instead of
+ * squeezing them.
+ */
+function pictureRows(
+  { sideRows, below }: Arrangement,
+  { filled, low, many }: { filled: boolean; low: boolean; many: boolean },
+): string {
+  // The side alone can be higher than the picture, for example with all open tasks.
+  if (!filled && sideRows === 'first') {
+    return 'xl:grid-rows-[minmax(clamp(384px,calc(100dvh-512px),460px),auto)_auto]'
+  }
+  return cn(
+    low
+      ? 'xl:grid-rows-[clamp(384px,calc(100dvh-512px),460px)_minmax(var(--below,0px),auto)]'
+      : many
+        ? 'xl:grid-rows-[clamp(384px,calc(100dvh-610px),820px)_minmax(var(--below,0px),auto)]'
+        : 'xl:grid-rows-[max(384px,calc(100dvh-348px))_minmax(var(--below,0px),auto)] xl:[@media(min-height:896px)]:grid-rows-[calc(100dvh-512px)_minmax(var(--below,0px),auto)]',
+    // The place of the lists, also while they load.
+    filled && below.length > 1 && (many ? 'xl:[--below:328px]' : 'xl:[--below:220px]'),
   )
 }
 

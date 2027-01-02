@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fetchActivities, fetchLatest, type LatestActivity, type LatestTour } from '@/api/activities'
+import { fetchActivities, fetchLatest, type LatestActivity, type LatestTour, type TourPoint } from '@/api/activities'
 import {
   fetchHRVToday,
   fetchReadiness,
@@ -352,11 +352,12 @@ describe('latest tour', () => {
     expect(within(shown).getByText(/do not incur any liability/)).toBeInTheDocument()
   })
 
-  it('shows a flat tour without terrain and with its average speed', async () => {
+  it('shows a flat tour without terrain, with its ascent and the average of the time next to it', async () => {
     vi.mocked(fetchLatest).mockResolvedValue({
       tour: {
         ...tour,
-        avg_speed_ms: 5,
+        // With the breaks, as many devices record it.
+        avg_speed_ms: 2.5,
         without_lifts: { distance_m: 18000, elevation_gain_m: 90, elevation_loss_m: 88, lifts_deducted: none },
         lines: [tour.lines[0].map(([lng, lat, distance], i) => [lng, lat, distance, 50 + i * 40])],
       },
@@ -365,10 +366,32 @@ describe('latest tour', () => {
     renderPage()
     const shown = await section('Letzte Tour')
     expect(await within(shown).findByText('<b>Testdorf</b>')).toBeInTheDocument()
-    expect(within(shown).getByText('18,0 km/h')).toBeInTheDocument()
-    expect(within(shown).queryByText(/Aufstieg/)).not.toBeInTheDocument()
+    // 18 km in 1:30 h.
+    expect(within(shown).getByText('12,0 km/h')).toBeInTheDocument()
+    expect(within(shown).getByText('90 m')).toBeInTheDocument()
+    expect(within(shown).queryByText(/Abstieg/)).not.toBeInTheDocument()
     expect(within(shown).queryByText('Testkopf')).not.toBeInTheDocument()
     expect(apiDownload).not.toHaveBeenCalled()
+  })
+
+  it('says that a lift is left out of the ascent of a flat tour, and tells no speed without its distance', async () => {
+    const flat = (lifts: object) => ({
+      tour: {
+        ...tour,
+        without_lifts: { distance_m: 18000, elevation_gain_m: 90, lifts_deducted: { ...none, ...lifts } },
+        lines: [tour.lines[0].map(([lng, lat, distance]): TourPoint => [lng, lat, distance, 50])],
+      },
+      activity: null,
+    })
+    vi.mocked(fetchLatest).mockResolvedValue(flat({ ascent: true }))
+    renderPage()
+    const shown = await section('Letzte Tour')
+    expect(within(shown).getByText('ohne Lift')).toBeInTheDocument()
+    expect(within(shown).getByText('12,0 km/h')).toBeInTheDocument()
+    vi.mocked(fetchLatest).mockResolvedValue(flat({ distance: true }))
+    await act(() => client.invalidateQueries({ queryKey: ['activities', 'latest-tour'] }))
+    await waitFor(() => expect(within(shown).queryByText('12,0 km/h')).not.toBeInTheDocument())
+    expect(within(shown).getByText('ohne Lift')).toBeInTheDocument()
   })
 
   it('shows the heart rate of an activity without a track', async () => {
@@ -522,7 +545,10 @@ describe('readiness', () => {
         picture: true,
         readiness: false,
         hrv: false,
-        open: false,
+        tasks: 0,
+        weight: false,
+        training: true,
+        flat: false,
       }),
     )
     expect(screen.queryByRole('region', { name: 'Bereitschaft' })).not.toBeInTheDocument()
@@ -577,6 +603,21 @@ describe('HRV', () => {
     const slider = within(shown).getByRole('slider', { name: 'HRV-Verlauf' })
     fireEvent.keyDown(slider, { key: 'End' })
     expect(slider).toHaveAttribute('aria-valuetext', '61 ms, Mo., 15. Juni')
+  })
+
+  it('shows one or two nights without judging them', async () => {
+    const days = DAYS.map((date, i) => ({ date, rmssd_ms: i === 0 ? 40 : i === 1 ? 44 : null }))
+    vi.mocked(fetchHRVToday).mockResolvedValue(hrv(42, { baseline_ms: 60, limits, days }))
+    renderPage()
+    const shown = await section('HRV')
+    expect(shown).toHaveTextContent('42ms')
+    expect(within(shown).getByText('2 Nächte')).toBeInTheDocument()
+    expect(within(shown).queryByText('niedrig')).not.toBeInTheDocument()
+
+    vi.mocked(fetchHRVToday).mockResolvedValue(hrv(42, { baseline_ms: 60, days }))
+    await act(() => client.invalidateQueries({ queryKey: ['analytics', 'hrv-today'] }))
+    await waitFor(() => expect(fetchHRVToday).toHaveBeenCalledTimes(2))
+    expect(within(shown).getByText('2 Nächte')).toBeInTheDocument()
   })
 
   it.each([
@@ -655,15 +696,18 @@ describe('training', () => {
     vi.mocked(fetchRecentTraining).mockResolvedValue({ ...noTraining, total: sums(1, 1800) })
     localStorage.setItem('skadia-dashboard-measure', 'ascent')
     renderPage()
-    expect(await within(await section('Training in 7 Tagen')).findByText(/Kein Aufstieg/)).toBeInTheDocument()
+    const shown = within(await section('Training in 7 Tagen'))
+    expect(await shown.findByText(/Kein Aufstieg/)).toBeInTheDocument()
+    // The days stay, so that the section keeps its height.
+    expect(shown.getAllByRole('listitem')).toHaveLength(7)
   })
 
-  it('has one sentence without any training', async () => {
+  it('is one sentence above the further activities without any training', async () => {
     vi.mocked(fetchRecentTraining).mockResolvedValue(noTraining)
     renderPage()
-    const shown = await section('Training in 7 Tagen')
-    expect(within(shown).getByText('Kein Training in diesen Tagen.')).toBeInTheDocument()
-    expect(within(shown).queryByRole('button')).not.toBeInTheDocument()
+    expect(await screen.findByText('Kein Training in den letzten 7 Tagen.')).toBeInTheDocument()
+    expect(await section('Zuletzt')).toHaveTextContent('Kein Training in den letzten 7 Tagen.')
+    expect(screen.queryByRole('region', { name: 'Training in 7 Tagen' })).not.toBeInTheDocument()
   })
 
   it('has no switch if there is only time, and keeps the choice', async () => {
@@ -1028,8 +1072,50 @@ describe('arrangement', () => {
     await section('Zuletzt')
     const names = order()
     expect(names.indexOf('Training in 7 Tagen')).toBeLessThan(names.indexOf('Zuletzt'))
+    expect(screen.getByRole('region', { name: 'Zuletzt' })).toHaveClass('xl:col-span-3')
+    expect(screen.getByRole('region', { name: 'Training in 7 Tagen' }).parentElement).not.toHaveClass('xl:row-span-2')
+  })
+
+  const alone = (name: string) => screen.getByRole('region', { name }).parentElement
+
+  it('goes on at the side with HRV alone, and gives the list both columns without training', async () => {
+    columns(true)
+    vi.mocked(fetchHRVToday).mockResolvedValue({ mean_ms: 61, baseline_ms: 57 } as HRVToday)
+    vi.mocked(fetchWeightAnalysis).mockResolvedValue({ points: [{ date: '2026-06-14', weight_kg: 70 }] } as never)
+    vi.mocked(fetchImportQueueCount).mockResolvedValue(2)
+    vi.mocked(fetchRecentTraining).mockResolvedValue(noTraining)
+    vi.mocked(fetchMaintenanceAlerts).mockResolvedValue(
+      [1, 2, 3, 4, 5].map(i => ({
+        interval_id: `i${i}`,
+        gear_id: 'g',
+        gear_name: 'Testrad',
+        interval_name: 'Prüfen',
+        interval_type: 'distance_m',
+        is_overdue: true,
+        current_value: 2,
+        threshold_value: 1,
+      })) as never,
+    )
+    renderPage()
+    for (const name of ['HRV', 'Offen', 'Zuletzt']) await section(name)
+    await waitFor(() => expect(alone('HRV')).toHaveClass('xl:row-span-2'))
+    expect(order().slice(0, 5)).toEqual(['Testrunde', 'HRV', 'Gewicht', 'Offen', 'Zuletzt'])
+    expect(alone('Offen')).toBe(alone('HRV'))
+    expect(screen.getByRole('region', { name: 'HRV' })).not.toHaveClass('xl:flex-1')
     expect(screen.getByRole('region', { name: 'Zuletzt' })).toHaveClass('xl:col-span-2')
-    expect(screen.getByRole('region', { name: 'Training in 7 Tagen' }).parentElement).toHaveClass('xl:row-span-2')
+    // The side is not high enough for a high picture.
+    expect(alone('Zuletzt')?.className).toContain('460px')
+  })
+
+  it('places a side with little in it below the picture', async () => {
+    columns(true)
+    vi.mocked(fetchHRVToday).mockResolvedValue({ mean_ms: 61, baseline_ms: 57 } as HRVToday)
+    vi.mocked(fetchRecentTraining).mockResolvedValue(noTraining)
+    renderPage()
+    await section('HRV')
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Letzte Tour' })).toHaveClass('xl:col-span-3'))
+    expect(screen.getByRole('region', { name: 'Zuletzt' })).toHaveClass('xl:col-span-2')
+    expect(alone('HRV')).not.toHaveClass('xl:row-span-2')
   })
 
   it('has the same order on the page as on the screen below three columns', async () => {

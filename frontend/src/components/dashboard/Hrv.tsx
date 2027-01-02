@@ -11,12 +11,17 @@ import { dayAndDate, weekday } from './relativeDay'
 import { Section } from './Section'
 import { useScrub } from './useScrub'
 
+/** With fewer nights the mean is shown, but not judged or compared. */
+const MIN_NIGHTS = 3
+
 /** The HRV of the last seven days within the normal range of the device. */
 export function Hrv({ hrv, mean, className }: { hrv: HRVToday; mean: number; className?: string }) {
   const { t } = useTranslation()
   const { limits } = hrv
   const nights = hrv.days?.filter(day => day.rmssd_ms !== null).length ?? 0
-  const stage = limits && hrvStage(mean, limits)
+  // An older server tells no nights, and sends a mean only if there are enough.
+  const enough = nights === 0 || nights >= MIN_NIGHTS
+  const stage = enough && limits && hrvStage(mean, limits)
   const value = fmtNumber(Math.round(mean))
 
   return (
@@ -28,12 +33,13 @@ export function Hrv({ hrv, mean, className }: { hrv: HRVToday; mean: number; cla
         <span className="text-right">
           {[
             nights > 0 && t('dashboardPage.nights', { count: nights }),
-            limits
-              ? t('dashboardPage.normalRange', {
-                  from: fmtNumber(Math.round(limits.balanced_lower_ms)),
-                  to: fmtNumber(Math.round(limits.balanced_upper_ms)),
-                })
-              : compareHRV(mean, hrv, t),
+            enough &&
+              (limits
+                ? t('dashboardPage.normalRange', {
+                    from: fmtNumber(Math.round(limits.balanced_lower_ms)),
+                    to: fmtNumber(Math.round(limits.balanced_upper_ms)),
+                  })
+                : compareHRV(mean, hrv, t)),
           ]
             .filter(Boolean)
             .join(', ')}
