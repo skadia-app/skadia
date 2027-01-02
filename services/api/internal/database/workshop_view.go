@@ -137,11 +137,13 @@ type WorkshopStoredAttachment struct {
 // any, for a thumbnail. Old clients ignore the field, which is omitted
 // without a photo.
 type WorkshopRow struct {
-	StoredAttachments []WorkshopStoredAttachment `json:"storedAttachments,omitempty"`
-	Care              *WorkshopCare              `json:"care,omitempty"`
-	PhotoDocumentID   string                     `json:"photoDocumentId,omitempty"`
-	Notices           *workshop.NoticePage       `json:"notices,omitempty"`
-	Classification    string                     `json:"classification,omitempty"`
+	MountStartUnknown      bool                       `json:"-"`
+	AttachmentStartUnknown bool                       `json:"-"`
+	StoredAttachments      []WorkshopStoredAttachment `json:"storedAttachments,omitempty"`
+	Care                   *WorkshopCare              `json:"care,omitempty"`
+	PhotoDocumentID        string                     `json:"photoDocumentId,omitempty"`
+	Notices                *workshop.NoticePage       `json:"notices,omitempty"`
+	Classification         string                     `json:"classification,omitempty"`
 	// Condition tells whether a part was bought "new" or "used". It says
 	// nothing about where the part is today.
 	Condition  string                       `json:"condition,omitempty"`
@@ -178,6 +180,7 @@ const (
 // PositionFrom dates a clarification within one mounting. Before it the
 // part was at PreviousPosition on the same gear, or at an unknown position.
 type WorkshopInterval struct {
+	StartUnknown bool `json:"-"`
 	workshop.Span
 	PositionFrom     time.Time       `json:"positionFrom,omitzero"`
 	PreviousPosition string          `json:"previousPosition,omitempty"`

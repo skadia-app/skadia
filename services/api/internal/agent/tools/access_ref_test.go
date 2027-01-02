@@ -162,7 +162,7 @@ func TestUnknownAccessMayDoNothing(t *testing.T) {
 	}
 	// The counter-test: the same tools answer the assistant.
 	gateway := NewAgentToolRuntime(NewGateway(reg, &Deps{Access: stored}))
-	checkAssistantCatalog(t, reg, gateway.ToolCatalog(ctx, agent.ToolCatalogRequest{UserID: userID, SQLEnabled: true}))
+	checkAssistantCatalog(t, reg, gateway.ToolCatalog(ctx, agent.ToolCatalogRequest{Profile: largeProfile, UserID: userID, SQLEnabled: true}))
 }
 
 // The last check before a change reads over the connection the change holds.

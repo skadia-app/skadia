@@ -50,7 +50,7 @@ func (r *AgentToolRuntime) execute(ctx context.Context, req agent.ToolRuntimeReq
 		return agent.ToolRuntimeResult{}, errNoRegistry
 	}
 	tool, ok := r.Registry.Get(req.ToolName)
-	if !ok {
+	if !ok || !agent.ProfileResolutionFrom(ctx).OffersTool(agent.Assistant(), req.ToolName) {
 		return agent.ToolRuntimeResult{}, fmt.Errorf("%w: %s", agent.ErrUnknownTool, req.ToolName)
 	}
 	ctx, err := r.account(ctx, req.UserID)

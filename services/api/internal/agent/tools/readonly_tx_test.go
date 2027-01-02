@@ -211,6 +211,7 @@ func readerDeps(t testing.TB, db *database.DB) *Deps {
 // that ask the routing or coverage service get no arguments, so the test
 // sends nothing over the network.
 var readCallsWithoutReader = map[string]string{
+	"workshop_mounts":             `{"gear_id":"00000000-0000-4000-8000-000000000001"}`,
 	"compare_periods":             `{"period1_start":"2025-01-01","period1_end":"2025-01-31","period2_start":"2025-02-01","period2_end":"2025-02-28"}`,
 	"list_tags":                   `{}`,
 	"list_automation_rules":       `{}`,

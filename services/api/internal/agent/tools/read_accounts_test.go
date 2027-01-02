@@ -24,6 +24,9 @@ import (
 // of the account, has for a text of the answer that only the account's own
 // data gives. The tools without one read public data.
 var readCases = map[string]struct{ args, has string }{
+	"workshop_parts":                 {`{"part_id":"$part$"}`, "Own Chain"},
+	"workshop_mounts":                {`{"gear_id":"$gear$"}`, "$gear$"},
+	"workshop_costs":                 {`{"gear_id":"$gear$"}`, "$gear$"},
 	"query_activities":               {`{"date_from":"2025-06-01","date_to":"2025-08-01"}`, `Own Tour`},
 	"aggregate_stats":                {`{"metric":"count","days":30}`, `"value":2`},
 	"aggregate_time_series":          {`{"metric":"count","bucket":"year","days":30}`, `"value":2`},
@@ -171,6 +174,9 @@ func TestReadToolsKeepAccountsApart(t *testing.T) {
 		}
 		if other := fill(call.args, objects["Other"]); other != args {
 			got, _ := read(name, other)
+			if agent.IsWorkshopRead(name) && got.Summary != `{"status":"not_found"}` {
+				t.Errorf("%s did not treat a foreign ID as unknown: %.600s", name, got.Summary)
+			}
 			if strings.Contains(got.Summary, "Other ") || strings.Contains(got.Summary, "other.pdf") {
 				t.Errorf("%s shows another account: %.600s", name, got.Summary)
 			}

@@ -13,6 +13,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - See on the map what others may see of your trips. Click Heatmap a second time: only public trips remain, without the parts in your active privacy zones, and a short text says how many trips that is. Trips with a hidden map are left out. Another click returns to your own heatmap. The section, base map and filters stay the same, and changes to privacy zones or visibility show the next time you switch.
 - On a narrow screen, base map, layers and view now sit in one row at the bottom of the map. The view is a menu there and also offers the heatmap as others may see it.
 - `GET /api/v1/shared-map/tiles/{z}/{x}/{y}` returns your own public trips without the parts in active privacy zones as vector tiles, and `GET /api/v1/shared-map/summary` the number of trips on your map and how many of them are public. Both take the filters of the heatmap and only ever read your own account.
+- Ask which parts are free, where a part was mounted, how far it travelled there and what you spent in each currency. Connected programs and chat models with at least medium context and capability can read the workshop. Costs also require document access.
 - Gear that was only suggested, for example from an uploaded receipt, is marked as open or declined when the chat assistant or a connected agent program lists or finds your gear. You can still find it there.
 - Ask in chat or from a connected agent program for the statistics of your gear and see which entries are whole bikes or shoes and which are parts. `get_gear_stats` counts both, and `find_gear` names the kind of each match, as `gear_list` already does.
 - In chat and in connected agent programs, each entry of the service history names the ID of the part, or of the bike for work on the bike itself. `gear_service_events` returns it as `component_id` or `gear_id`.
@@ -353,6 +354,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 ### Fixed
 
 - For accounts with many activities, Skadia finds out faster which recordings belong to the same trip.
+- Opening an old gear link in the workshop now leads to the current part even if the gear was converted to a part and later merged with another one.
 - New summits appear in the summit collection as soon as an import or a new evaluation of an activity is finished. The list could keep its old entries for some minutes.
 - A saved polygon zone keeps its stored pin when you switch on the offset pin or change the outline, as long as the pin lies inside. Before, it moved to the center of the zone.
 - If the offset pin of a private zone lies outside the zone, saving puts it back to the center, as the editor says. Before, the pin stayed outside.

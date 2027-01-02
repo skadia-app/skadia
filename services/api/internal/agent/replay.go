@@ -107,7 +107,7 @@ func replayableStep(step []HistoryToolCall, allowed func(string, json.RawMessage
 	}
 	projections := make([]toolProjection, len(step))
 	for i, call := range step {
-		if call.Tool == "" || call.Result == "" || allowed == nil || !allowed(call.Tool, call.Args) {
+		if call.Tool == "" || call.Result == "" || allowed == nil || !allowed(call.Tool, call.Args) || !replayWorkshopManifest(call, allowed) {
 			return nil, false
 		}
 		projections[i] = historicalProjection(call)

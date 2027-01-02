@@ -521,7 +521,7 @@ func TestRequiresAdminFailClosedAcrossVisibilityAndExecution(t *testing.T) {
 	if visible := reg.Catalog(agent.ToolCatalogRequest{Access: agent.Assistant(), IsAdmin: true}, defaultRights(), nil).Visible; len(visible) != 2 {
 		t.Fatalf("catalog for an administrator has %d tools, want 2", len(visible))
 	}
-	if manifest := reg.CapabilityManifest(defaultRights()); len(manifest) != 0 {
+	if manifest := reg.CapabilityManifest(defaultRights(), agent.ProfileResolution{}); len(manifest) != 0 {
 		t.Fatalf("CapabilityManifest leaked admin tools: %#v", manifest)
 	}
 

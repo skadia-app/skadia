@@ -65,6 +65,8 @@ func checkAssistantCatalog(t *testing.T, reg *Registry, catalog agent.ToolCatalo
 	}
 }
 
+var largeProfile = agent.ProfileResolution{BudgetProfile: "large", CapabilityProfile: "large"}
+
 func TestCatalogVisibilityAndReasons(t *testing.T) {
 	reg := catalogTestRegistry()
 
@@ -82,7 +84,7 @@ func TestCatalogVisibilityAndReasons(t *testing.T) {
 		t.Errorf("update_gear_metadata reason = %q", none.Unavailable["update_gear_metadata"])
 	}
 
-	all := reg.Catalog(agent.ToolCatalogRequest{Access: agent.Assistant(), SQLEnabled: true, IsAdmin: true}, defaultRights(writeToolNames(reg)...), nil)
+	all := reg.Catalog(agent.ToolCatalogRequest{Profile: largeProfile, Access: agent.Assistant(), SQLEnabled: true, IsAdmin: true}, defaultRights(writeToolNames(reg)...), nil)
 	if all.DisabledWrites != 0 {
 		t.Errorf("DisabledWrites = %d with all writes enabled", all.DisabledWrites)
 	}
@@ -159,7 +161,7 @@ func TestRoutePreviewRuntimeStatus(t *testing.T) {
 
 func TestToolSummaryIsShortFirstSentence(t *testing.T) {
 	reg := catalogTestRegistry()
-	catalog := reg.Catalog(agent.ToolCatalogRequest{Access: agent.Assistant(), SQLEnabled: true, IsAdmin: true}, defaultRights(writeToolNames(reg)...), nil)
+	catalog := reg.Catalog(agent.ToolCatalogRequest{Profile: largeProfile, Access: agent.Assistant(), SQLEnabled: true, IsAdmin: true}, defaultRights(writeToolNames(reg)...), nil)
 	for _, info := range catalog.Visible {
 		words := strings.Fields(info.Summary)
 		if len(words) < 4 || slices.Contains([]string{"incl.", "excl.", "e.g.", "i.e.", "etc."}, words[len(words)-1]) {

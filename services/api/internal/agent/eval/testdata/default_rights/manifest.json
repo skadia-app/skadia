@@ -78,7 +78,10 @@
         "get_gear_documents",
         "get_gear_for_activity",
         "get_gear_stats",
-        "query_gear_maintenance"
+        "query_gear_maintenance",
+        "workshop_costs",
+        "workshop_mounts",
+        "workshop_parts"
       ],
       "write_tools": [
         "add_gear_component",

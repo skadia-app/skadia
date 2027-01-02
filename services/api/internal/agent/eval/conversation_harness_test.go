@@ -279,18 +279,18 @@ func (r *fixtureToolRuntime) execute(ctx context.Context, req agent.ToolRuntimeR
 		}
 		record.Result = result
 	} else {
-		result = r.resultFor(tool)
+		result = r.resultFor(ctx, tool)
 	}
 	record.Outcome = "succeeded"
 	return agent.ToolRuntimeResult{Outcome: agent.OutcomeSucceeded, PreviewOnly: tool.AuditMode == tools.AuditPreview, Result: result, Summary: string(result)}, nil
 }
 
-func (r *fixtureToolRuntime) resultFor(tool *tools.Tool) json.RawMessage {
+func (r *fixtureToolRuntime) resultFor(ctx context.Context, tool *tools.Tool) json.RawMessage {
 	if raw, ok := r.results[tool.Name]; ok {
 		return raw
 	}
 	if tool.Name == "get_agent_capability_manifest" {
-		raw, _ := json.Marshal(map[string]any{"tools": r.reg.CapabilityManifest(agent.NewAccessRights(agent.DefaultAccessSettings()))})
+		raw, _ := json.Marshal(map[string]any{"tools": r.reg.CapabilityManifest(agent.NewAccessRights(agent.DefaultAccessSettings()), agent.ProfileResolutionFrom(ctx))})
 		return raw
 	}
 	if tool.Permission != tools.PermissionRead {

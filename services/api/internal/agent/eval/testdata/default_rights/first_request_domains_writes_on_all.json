@@ -43,7 +43,7 @@
     "- activities: Owned activity search, details, records, statistics, time series, comparisons, and activity selections. (8 read, 3 write tools)",
     "- routing: Place resolution, air-line distance, route coverage diagnostics, route previews, goal route suggestions, terrain, and weather context. (16 read, 2 write tools)",
     "- segments: Segment existence, efforts, records, and segment filters. (1 read, 0 write tools)",
-    "- gear: Gear lookup, stats, activity assignment, documents, components, service history, and maintenance status. (9 read, 10 write tools)",
+    "- gear: Gear lookup, stats, activity assignment, documents, components, service history, and maintenance status. (12 read, 10 write tools)",
     "- documents_photos: Search extracted document text and photo content when the user has enabled those data surfaces. (2 read, 0 write tools)",
     "- health_training: Health status, training load, analytics summaries, and trend-oriented aggregate reads. (3 read, 1 write tools)",
     "- automation_tags: Tag and automation-rule management with previewed writes. (4 read, 12 write tools)",

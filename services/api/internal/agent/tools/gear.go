@@ -200,6 +200,7 @@ func GearTools() []*Tool {
 		GearSummaryTool(),
 		QueryGearMaintenanceTool(),
 	}
+	tools = append(tools, workshopTools()...)
 	return append(tools, WriteGearTools()...)
 }
 

@@ -957,3 +957,13 @@ func TestWorkshopViewEvidenceOrder(t *testing.T) {
 		t.Fatalf("newest first: %v", got)
 	}
 }
+
+func TestWorkshopViewResolvesConvertedAndMergedPart(t *testing.T) {
+	s := workshopViewFixture(t, nil, nil)
+	s.projection.Redirects = map[string]string{"old": "merged"}
+	s.projection.Merges = map[workshop.Target]workshop.Target{workshopPart("merged"): workshopPart("p")}
+	v := workshopViewRead(t, s, WorkshopQuery{Gear: "old"})
+	if v.RedirectedFrom != "old" || v.Part == nil || v.Part.Target != workshopPart("p") {
+		t.Fatal(v.RedirectedFrom, v.Part)
+	}
+}

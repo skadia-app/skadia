@@ -57,27 +57,24 @@ func (s *workshopSnapshot) selection(usage workshopUsage, v *WorkshopView) *work
 func (s *workshopSnapshot) view(q WorkshopQuery, now time.Time) (WorkshopView, error) {
 	var empty WorkshopView
 	var redirected string
-	if q.Gear != "" {
-		if t := s.projection.Merges[workshopGear(q.Gear)]; t.ID != "" {
-			redirected, q.Gear = q.Gear, t.ID
-		}
-	}
 	if q.Part != "" {
-		if t := s.projection.Merges[workshopPart(q.Part)]; t.ID != "" {
-			if redirected == "" {
-				redirected = q.Part
-			}
-			q.Part = t.ID
+		if t := s.projection.Holder(workshopPart(q.Part)); t.ID != q.Part {
+			redirected, q.Part = q.Part, t.ID
 		}
 	}
-	if id := s.projection.Redirects[q.Gear]; id != "" {
-		if q.Part != "" && q.Part != id {
-			return empty, ErrWorkshopTarget
-		}
-		if redirected == "" {
+	if q.Gear != "" {
+		t := s.projection.Holder(workshopGear(q.Gear))
+		if t != workshopGear(q.Gear) {
 			redirected = q.Gear
 		}
-		q.Part, q.Gear, q.View = id, "", "part"
+		if t.Kind == workshop.PartTarget {
+			if q.Part != "" && q.Part != t.ID {
+				return empty, ErrWorkshopTarget
+			}
+			q.Part, q.Gear, q.View = t.ID, "", "part"
+		} else {
+			q.Gear = t.ID
+		}
 	}
 	if err := q.normalize(); err != nil {
 		return empty, err
@@ -111,20 +108,17 @@ func (s *workshopSnapshot) view(q WorkshopQuery, now time.Time) (WorkshopView, e
 		return empty, err
 	}
 	x := s.selection(usage, &v)
-	x.q, x.offset, x.effective = q, offset, effectiveByPart(s.projection)
-	x.direct, x.selected, x.typeGroups = map[string][]workshop.DirectSpan{}, map[workshop.Target]bool{}, map[string]string{}
+	x.q, x.offset = q, offset
+	x.selected, x.typeGroups = map[workshop.Target]bool{}, map[string]string{}
 	if x.zoneLocation, err = workshop.LoadZone(s.zone); err != nil {
 		return empty, err
 	}
 	if _, known := x.registry.ComponentTypes[q.TypeGroup]; q.TypeGroup != "" && q.TypeGroup != workshopOtherGroup && !known {
 		return empty, invalidWorkshop(WorkshopInvalidQuery, nil)
 	}
-	x.mounts = mountsByPart(s.projection, x.effective)
+	x.indexMounts()
 	x.mountList = sortedMounts(x.mounts)
 	x.firstMounts = s.projection.Timeline.FirstMounts()
-	for _, span := range s.projection.Timeline.Direct {
-		x.direct[span.PartID] = append(x.direct[span.PartID], span)
-	}
 	if q.Activity != "" {
 		x.activityGear = map[string]bool{}
 		for _, u := range usage.uses {
@@ -199,6 +193,15 @@ func (s *workshopSnapshot) view(q WorkshopQuery, now time.Time) (WorkshopView, e
 		}
 	}
 	return v, nil
+}
+
+func (x *workshopSelection) indexMounts() {
+	x.effective = effectiveByPart(x.projection)
+	x.mounts = mountsByPart(x.projection, x.effective)
+	x.direct = map[string][]workshop.DirectSpan{}
+	for _, span := range x.projection.Timeline.Direct {
+		x.direct[span.PartID] = append(x.direct[span.PartID], span)
+	}
 }
 
 func workshopPart(id string) workshop.Target {
@@ -435,17 +438,11 @@ func (x *workshopSelection) matches(row *WorkshopRow, search string) bool {
 			return false
 		}
 	}
-	if search == "" {
+	if x.matchesIdentity(row.WorkshopItem, search) || strings.Contains(strings.ToLower(row.Scope), search) {
 		return true
 	}
 	contains := func(value string) bool { return strings.Contains(strings.ToLower(value), search) }
-	if x.typeMatches[workshopTypeKey{row.Target.Kind, row.TypeKey}] || contains(row.Name) || contains(row.Brand) || contains(row.Model) || contains(row.TypeKey) || contains(row.Scope) {
-		return true
-	}
 	if row.Target.Kind == workshop.PartTarget {
-		if contains("#" + strconv.FormatInt(row.Number, 10)) {
-			return true
-		}
 		for _, s := range x.effective[row.Target.ID] {
 			if contains(s.Position) || contains(x.byTarget[workshopGear(s.GearID)].Name) {
 				return true
@@ -453,6 +450,15 @@ func (x *workshopSelection) matches(row *WorkshopRow, search string) bool {
 		}
 	}
 	return false
+}
+
+func (x *workshopSelection) matchesIdentity(item WorkshopItem, search string) bool {
+	if search == "" || x.typeMatches[workshopTypeKey{item.Target.Kind, item.TypeKey}] {
+		return true
+	}
+	contains := func(value string) bool { return strings.Contains(strings.ToLower(value), search) }
+	return contains(item.Name) || contains(item.Brand) || contains(item.Model) || contains(item.TypeKey) ||
+		item.Target.Kind == workshop.PartTarget && contains("#"+strconv.FormatInt(item.Number, 10))
 }
 
 func (x *workshopSelection) rows() error {
@@ -694,27 +700,26 @@ func (x *workshopSelection) totals(row *WorkshopRow) error {
 	if err != nil {
 		return err
 	}
-	running := func(start time.Time, parent workshop.Target, slot string) (WorkshopTotals, error) {
+	running := func(start time.Time, unknown bool) (WorkshopTotals, error) {
 		return x.usage.index.Counters(workshop.CounterQuery{
 			Target: t, Mode: workshop.Running, Start: start, Openings: x.projection.Openings[t],
-			Confirmed: x.projection.Confirmed(t, start), StartUnknown: starts.unknown(t.ID, start, parent, slot),
+			Confirmed: x.projection.Confirmed(t, start), StartUnknown: unknown,
 		})
 	}
 	if !row.Today.Since.IsZero() {
-		row.SinceMount, err = running(row.Today.Since, workshopGear(row.Today.GearID), x.position(t.ID, row.Today.Since))
+		gear, position := workshopGear(row.Today.GearID), x.position(t.ID, row.Today.Since)
+		row.MountStartUnknown = starts.unknown(t.ID, row.Today.Since, gear, position)
+		row.SinceMount, err = running(row.Today.Since, row.MountStartUnknown)
 		if err != nil {
 			return err
 		}
 	}
 	if !row.Today.DirectSince.IsZero() {
-		if row.Today.DirectSince.Equal(row.Today.Since) {
+		row.AttachmentStartUnknown = starts.unknown(t.ID, row.Today.DirectSince, row.Today.Holder(), row.Today.Slot)
+		if row.Today.DirectSince.Equal(row.Today.Since) && row.AttachmentStartUnknown == row.MountStartUnknown {
 			row.SinceDirect = row.SinceMount
 		} else {
-			parent := workshopGear(row.Today.GearID)
-			if row.Today.ParentID != "" {
-				parent = workshopPart(row.Today.ParentID)
-			}
-			row.SinceDirect, err = running(row.Today.DirectSince, parent, row.Today.Slot)
+			row.SinceDirect, err = running(row.Today.DirectSince, row.AttachmentStartUnknown)
 			if err != nil {
 				return err
 			}
@@ -742,19 +747,35 @@ func (x *workshopSelection) intervals() error {
 		if !x.include("intervals", &v.Counts.Intervals) {
 			continue
 		}
-		bar := WorkshopInterval{Span: s, PositionFrom: m.PositionFrom, PreviousPosition: m.PreviousPosition, Visible: v.Range.Clip(s.Window()), AtAsOf: s.Window().Contains(v.AsOf)}
-		bar.ContinuesBefore = !bar.Visible.Start.Equal(s.Start)
-		bar.ContinuesAfter = !bar.Visible.End.Equal(s.End)
-		totals, err := x.usage.index.Counters(workshop.CounterQuery{Target: workshopPart(s.PartID), Mode: workshop.Period,
-			Start: bar.Visible.Start, End: bar.Visible.End, Openings: x.projection.Openings[workshopPart(s.PartID)]})
+		bar, err := x.interval(m)
 		if err != nil {
 			return err
 		}
-		bar.Totals = totals
 		bar.Recorded = recordedMount(x.direct[s.PartID], s.Start)
 		v.Intervals = append(v.Intervals, bar)
 	}
 	return nil
+}
+
+// interval measures only the visible section, without adding opening balances.
+func (x *workshopSelection) interval(m WorkshopMount) (WorkshopInterval, error) {
+	v, s := x.v, m.Span
+	bar := WorkshopInterval{Span: s, PositionFrom: m.PositionFrom, PreviousPosition: m.PreviousPosition, Visible: v.Range.Clip(s.Window()), AtAsOf: s.Window().Contains(v.AsOf)}
+	bar.ContinuesBefore = !bar.Visible.Start.Equal(s.Start)
+	bar.ContinuesAfter = !bar.Visible.End.Equal(s.End)
+	starts, err := x.mountStarts()
+	if err != nil {
+		return WorkshopInterval{}, err
+	}
+	bar.StartUnknown = starts.unknown(s.PartID, s.Start, workshopGear(s.GearID), x.position(s.PartID, s.Start))
+	totals, err := x.usage.index.Counters(workshop.CounterQuery{Target: workshopPart(s.PartID), Mode: workshop.Period,
+		StartUnknown: bar.StartUnknown && (v.Range.Start.IsZero() || v.Range.Start.Before(s.Start)),
+		Start:        bar.Visible.Start, End: bar.Visible.End, Openings: x.projection.Openings[workshopPart(s.PartID)]})
+	if err != nil {
+		return WorkshopInterval{}, err
+	}
+	bar.Totals = totals
+	return bar, nil
 }
 
 // A correction addresses the whole attachment, even when the displayed
