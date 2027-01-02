@@ -182,6 +182,9 @@ func (db *DB) insertSegmentTx(ctx context.Context, tx pgx.Tx, userID string, cre
 const (
 	similarSegmentDistanceM  = 30
 	similarSegmentLengthDiff = 0.2
+	// similarSegmentProbes is the number of parts between the points of an
+	// imported course that are checked before the whole lines are compared.
+	similarSegmentProbes = 8
 )
 
 // ImportSegment stores the segment of an imported file, which create.RouteHash
@@ -233,31 +236,49 @@ func (db *DB) ImportSegment(ctx context.Context, userID string, create *model.Se
 // track than to those of its reverse. ST_HausdorffDistance measures at the
 // points of the tracks, so tracks with long edges are compared once more along
 // the edges.
+//
+// Comparing two whole lines takes time in proportion to the product of their
+// numbers of points. The Hausdorff distance is at least the distance of any
+// point of one track to the other track, so a few points of the imported track,
+// among them both ends, rule out most other courses first. They are measured
+// like the Hausdorff distance, with some room for rounding. The geodesic
+// distance comes last. It matters near the poles, where the projection
+// stretches the limit. CASE keeps that order: the planner may reorder
+// conditions joined by AND.
 func similarSegmentExistsTx(ctx context.Context, tx pgx.Tx, userID, sportGroup string, course segmentCourse) (bool, error) {
 	rows, err := tx.Query(ctx, `
 		WITH imported AS MATERIALIZED (
 			SELECT track, ST_Length(track::geography) AS length_m,
 			       -- As geo.MercatorDistance.
-			       $4 / cos(radians(ST_Y(ST_StartPoint(track)))) AS mercator_distance
+			       $4 / cos(radians(ST_Y(ST_StartPoint(track)))) AS mercator_distance,
+			       ARRAY(SELECT ST_PointN(track, 1 + part * (ST_NPoints(track) - 1) / $6::int)
+			             FROM generate_series(0, $6::int) AS part) AS probes
 			FROM (SELECT ST_SetSRID(ST_GeomFromGeoJSON($3), 4326) AS track) t
 		)
 		SELECT ST_AsBinary(sv.track), imported.mercator_distance
 		FROM imported
-		JOIN segment_versions candidate ON `+Within100MetersSQL("candidate.track", "imported.track")+`
+		JOIN segment_versions candidate ON `+trackBoxNearSQL("candidate.track", "imported.track")+`
 		JOIN segments s ON s.id = candidate.segment_id
 		`+activeCourseGPSV1VersionLateral("JOIN", "s.id", "CURRENT_TIMESTAMP", "id, track")+`
 		WHERE `+visibleSegmentAccessSQL("s", "$1", "false")+`
 		  AND s.segment_type = 'standard' AND s.sport_group = $2 AND s.allowed_predicates IS NULL
 		  AND candidate.id = sv.id
 		  AND abs(ST_Length(sv.track::geography) - imported.length_m) <= $5 * imported.length_m
-		  AND ST_HausdorffDistance(ST_Transform(sv.track, 3857), ST_Transform(imported.track, 3857)) < imported.mercator_distance
+		  AND CASE
+			WHEN NOT s.bidirectional AND NOT (
+				ST_DistanceSphere(ST_StartPoint(sv.track), ST_StartPoint(imported.track)) < $4
+				AND ST_DistanceSphere(ST_EndPoint(sv.track), ST_EndPoint(imported.track)) < $4) THEN false
+			WHEN EXISTS (
+				SELECT 1 FROM unnest(imported.probes) AS probe(point)
+				WHERE NOT ST_DWithin(ST_Transform(probe.point, 3857), ST_Transform(sv.track, 3857), imported.mercator_distance * 1.01)) THEN false
+			WHEN ST_HausdorffDistance(ST_Transform(sv.track, 3857), ST_Transform(imported.track, 3857)) < imported.mercator_distance
+				THEN ST_DWithin(imported.track::geography, sv.track::geography, $7)
+			ELSE false END
 		  AND (s.bidirectional OR (
-			ST_DistanceSphere(ST_StartPoint(sv.track), ST_StartPoint(imported.track)) < $4
-			AND ST_DistanceSphere(ST_EndPoint(sv.track), ST_EndPoint(imported.track)) < $4
-			AND (SELECT sum(ST_DistanceSphere(ST_LineInterpolatePoint(sv.track, part), ST_LineInterpolatePoint(imported.track, part)))
-			         <= sum(ST_DistanceSphere(ST_LineInterpolatePoint(sv.track, part), ST_LineInterpolatePoint(imported.track, 1 - part)))
-			     FROM unnest(ARRAY[0.1, 0.2, 0.3, 0.4, 0.6, 0.7, 0.8, 0.9]::float8[]) AS part)))`,
-		userID, sportGroup, course.track, float64(similarSegmentDistanceM), similarSegmentLengthDiff)
+			SELECT sum(ST_DistanceSphere(ST_LineInterpolatePoint(sv.track, part), ST_LineInterpolatePoint(imported.track, part)))
+			       <= sum(ST_DistanceSphere(ST_LineInterpolatePoint(sv.track, part), ST_LineInterpolatePoint(imported.track, 1 - part)))
+			FROM unnest(ARRAY[0.1, 0.2, 0.3, 0.4, 0.6, 0.7, 0.8, 0.9]::float8[]) AS part))`,
+		userID, sportGroup, course.track, float64(similarSegmentDistanceM), similarSegmentLengthDiff, similarSegmentProbes, trackNearDistanceM)
 	if err != nil {
 		return false, err
 	}

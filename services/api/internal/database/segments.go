@@ -23,9 +23,10 @@ var (
 	ErrPrivacyZoneConfirmationRequired = errors.New("privacy zone confirmation required")
 )
 
-// Stop detection and the import of segments look for geometries within
-// trackNearDistanceM of a track (geodesic distance). For a ride on a course the
-// track must pass the boxes at both ends, see reachesCourseEndsSQL.
+// Stop detection looks for geometries within trackNearDistanceM of a track
+// (geodesic distance). For a ride on a course the track must pass the boxes at
+// both ends, see reachesCourseEndsSQL. The import of segments measures the
+// distance last, see similarSegmentExistsTx.
 //
 // The geodesic check alone cannot use a GiST index (the indexes are on the
 // geometry columns, not on geography casts), so the queries first narrow the
@@ -72,13 +73,19 @@ func segmentNearBoxesSQL(a, box, wrappedBox string) string {
 	return fmt.Sprintf(`(%[1]s && %[2]s OR %[1]s && %[3]s)`, a, box, wrappedBox)
 }
 
+// trackBoxNearSQL checks whether the boxes of geometry a and track b are close
+// enough for a distance of trackNearDistanceM. It can use a's spatial index.
+// The expression b is repeated; pass a column or a precomputed value.
+func trackBoxNearSQL(a, b string) string {
+	box := segmentNearBoxSQL(b)
+	return segmentNearBoxesSQL(a, box, segmentNearWrappedBoxSQL(box))
+}
+
 // Within100MetersSQL checks whether geometry a is within 100 m of track b.
 // The box test can use a's spatial index. Pass SQL column expressions,
 // preferably a precomputed track for b since its box is used repeatedly.
 func Within100MetersSQL(a, b string) string {
-	box := segmentNearBoxSQL(b)
-	return segmentNearBoxesSQL(a, box, segmentNearWrappedBoxSQL(box)) +
-		fmt.Sprintf(`
+	return trackBoxNearSQL(a, b) + fmt.Sprintf(`
 		  AND ST_DWithin(%[1]s::geography, %[2]s::geography, %[3]d)`, b, a, trackNearDistanceM)
 }
 
