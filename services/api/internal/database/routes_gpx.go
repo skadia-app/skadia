@@ -122,11 +122,13 @@ func (db *DB) insertGPXRouteTx(ctx context.Context, tx pgx.Tx, in GPXImport, sou
 
 func checkGPXDuplicate(ctx context.Context, tx pgx.Tx, in GPXImport) error {
 	// The incoming bounding box covers the entire line, including any
-	// approaches that were stored separately by earlier planners. Include
-	// both spellings of the date line in the spatial preselection.
-	area := routeCandidateArea
+	// approaches that were stored separately by earlier planners, so the
+	// geometry of a route with the same line lies within it. Include
+	// both spellings of the date line in the spatial preselection. The
+	// subquery reads the line once and not for every stored route.
+	area := `WHERE user_id=$1 AND geometry @ (SELECT ST_Expand(ST_GeomFromGeoJSON($2)::geometry, 0.0001))`
 	if slices.ContainsFunc(in.Line, func(p orb.Point) bool { return p[0] == -180 }) {
-		area = `WHERE user_id=$1 AND geometry && ST_MakeEnvelope(-180,ST_YMin(ST_GeomFromGeoJSON($2)),180,ST_YMax(ST_GeomFromGeoJSON($2)),4326)`
+		area = `WHERE user_id=$1 AND geometry && (SELECT ST_MakeEnvelope(-180,ST_YMin(line),180,ST_YMax(line),4326) FROM ST_GeomFromGeoJSON($2) line)`
 	}
 	rows, err := tx.Query(ctx, `SELECT id::text,waypoints,segments,ST_AsBinary(geometry) FROM planned_routes `+area, in.Route.UserID, in.Route.GeometryGeoJSON)
 	if err != nil {
