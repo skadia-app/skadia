@@ -231,3 +231,76 @@ func TestWorkshopWriterAccountLockIsBounded(t *testing.T) {
 		t.Fatalf("expected a bounded lock wait, got %v", err)
 	}
 }
+
+func TestWorkshopWriterStandaloneWaitsForAccount(t *testing.T) {
+	db, ctx, owner := workshopWriterFixture(t)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	blocker, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Rollback(ctx)
+	if _, err := blocker.Exec(ctx, "SELECT FROM workshop_accounts WHERE user_id=$1 FOR NO KEY UPDATE", owner); err != nil {
+		t.Fatal(err)
+	}
+	// Exercise a single attempt so an early timeout cannot hide behind retries.
+	err = db.WithUserTx(ctx, owner, func(tx pgx.Tx) error {
+		released := make(chan error, 1)
+		releasing := make(chan struct{})
+		time.AfterFunc(time.Second, func() {
+			close(releasing)
+			released <- blocker.Rollback(ctx)
+		})
+		err := (workshopCommit{holdRevision: true}).prepareWorkshop(ctx, tx, owner)
+		select {
+		case <-releasing:
+		default:
+			t.Error("standalone writer returned while the account was still locked")
+		}
+		if releaseErr := <-released; releaseErr != nil {
+			return releaseErr
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatalf("standalone writer: %v", err)
+	}
+}
+
+// Shift the database clock only for this transaction.
+type aheadWorkshopClock struct{ pgx.Tx }
+
+func (tx aheadWorkshopClock) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if sql == "SELECT clock_timestamp()" {
+		sql += " + interval '1 hour'"
+	}
+	return tx.Tx.QueryRow(ctx, sql, args...)
+}
+
+func TestWorkshopWriterUsesSubmissionClock(t *testing.T) {
+	db, ctx, owner := workshopWriterFixture(t)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	err := db.WithUserTx(ctx, owner, func(tx pgx.Tx) error {
+		clock := aheadWorkshopClock{tx}
+		var submitted time.Time
+		if err := clock.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&submitted); err != nil {
+			return err
+		}
+		var preview WorkshopDecision
+		review := WorkshopReview{Submitted: submitted, Preflight: true, Allow: func(d WorkshopDecision) (bool, error) { preview = d; return false, nil }}
+		w, err := db.ReviewWorkshopTx(ctx, clock, owner, review)
+		if err != nil {
+			return err
+		}
+		_, err = w.CreateGear(ctx, &model.GearCreate{Name: "Road", Type: "bike.road"})
+		if !errors.Is(err, ErrWorkshopPreviewOnly) || len(preview.Changes) != 1 || !preview.Changes[0].At.Equal(submitted) {
+			t.Errorf("submission %v: %+v %v", submitted, preview, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

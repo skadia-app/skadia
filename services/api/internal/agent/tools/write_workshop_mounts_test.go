@@ -215,3 +215,27 @@ func TestWorkshopPlacesLeadToMounts(t *testing.T) {
 		}
 	}
 }
+
+func TestMountOperationGainsItsPlace(t *testing.T) {
+	trace := &beforeWorkshopLock{}
+	x := newMountOperations(t, trace)
+	x.workshopCall(t, "mount_workshop_parts", x.mount("old", 30, ""), OperationExecuted)
+	request := x.mount("next", 10, "")
+	x.refuse(t, request, "Another part has the place")
+	// A removal entered before the requested day makes the new installation
+	// valid between the two passes, but the first pass had no matching plan.
+	trace.edit = func() {
+		x.owner.at = x.owner.at.AddDate(0, 0, 20)
+		x.owner.record(t, x.owner.change("move", "part", "old", fmt.Sprintf(`{"moves":[{"partId":%q}]}`, x.owner.ids["old"])))
+	}
+	x.workshopCall(t, "mount_workshop_parts", request, OperationPending)
+	o := x.latest(t)
+	if trace.edit != nil || o.PreviewHash == "" || !bytes.Contains(o.Preview, []byte("Private next chain")) {
+		t.Fatalf("missing new preview: %s", o.Preview)
+	}
+	x.moves(t, 2)
+	if got, err := x.b.ApproveOperation(x.ctx, x.req.UserID, o.ID, o.PreviewHash); err != nil || got.State != OperationExecuted {
+		t.Fatalf("approval: %s %v", got.State, err)
+	}
+	x.moves(t, 3)
+}
