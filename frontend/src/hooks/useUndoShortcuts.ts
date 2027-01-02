@@ -1,4 +1,4 @@
-import { useLayoutEffect } from 'react'
+import { useShortcut } from './useShortcut'
 
 interface UndoShortcutOptions {
   undo: () => void
@@ -12,24 +12,12 @@ interface UndoShortcutOptions {
  * everything behind it. An editor that is itself modal must keep the focus inside.
  */
 export function useUndoShortcuts({ undo, redo, enabled }: UndoShortcutOptions) {
-  useLayoutEffect(() => {
-    if (!enabled) return
-    const handler = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || !isShortcut(e)) return
-      if (hasOwnUndo(e.target) || isBehindDialog(e.target)) return
-      e.preventDefault()
-      if (e.shiftKey) redo()
-      else undo()
-    }
-    document.addEventListener('keydown', handler)
-    return () => document.removeEventListener('keydown', handler)
-  }, [undo, redo, enabled])
+  useShortcut('undo', { onPress: () => undo(), enabled, accepts })
+  useShortcut('redo', { onPress: () => redo(), enabled, accepts })
 }
 
-function isShortcut(e: KeyboardEvent): boolean {
-  // AltGr reports Ctrl and Alt together. The modifiers come first: autofill can
-  // send a keydown event without a key.
-  return (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z'
+function accepts(target: EventTarget | null): boolean {
+  return !hasOwnUndo(target) && !isBehindDialog(target)
 }
 
 const INPUTS_WITHOUT_TEXT = new Set([

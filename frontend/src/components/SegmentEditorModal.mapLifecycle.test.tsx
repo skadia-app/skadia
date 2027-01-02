@@ -180,7 +180,11 @@ vi.mock('@/api/segments', async importOriginal => ({
   previewLapCourse,
 }))
 vi.mock('@/hooks/useCapabilities', () => ({ useCapabilities: () => ({}) }))
-vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'de', units: 'metric' }) }))
+vi.mock('@/providers/UserProvider', () => ({
+  ANONYMOUS_USER_ID: 'anon',
+  useCurrentUserId: () => 'anon',
+  useUser: () => ({ locale: 'de', units: 'metric' }),
+}))
 // The track chart requires a canvas renderer; this test asserts the actual map preview instead.
 vi.mock('@/hooks/useECharts', () => ({ useECharts: () => null }))
 vi.mock('./segment-editor/TrackModeBottomBar', async original => ({

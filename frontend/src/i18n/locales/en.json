@@ -2960,6 +2960,51 @@
         "owner_login_services": "Services using the owner login",
         "unknown": "Unknown detail"
       }
+    },
+    "shortcuts": {
+      "title": "Keyboard shortcuts",
+      "description": "Shortcuts for the keyboard on this computer. Changes apply only to your account in this browser.",
+      "press": "Press the new keys, Esc cancels",
+      "none": "Switched off",
+      "change": "Change",
+      "switchOff": "Switch off",
+      "reset": "Reset",
+      "saveFailed": "The browser could not save the shortcut.",
+      "refused": {
+        "needsModifier": "Add Ctrl or Alt. Only function keys work without them.",
+        "needsModifierOnMac": "Add Command or Control. Only function keys work without them.",
+        "reserved": "The browser or the operating system needs these keys itself.",
+        "taken": "These keys already belong to “{{name}}”.",
+        "onlyModifiers": "Press another key along with it.",
+        "typesCharacter": "These keys type a special character."
+      },
+      "keys": {
+        "space": "Space",
+        "other": {
+          "mod": "Ctrl",
+          "alt": "Alt",
+          "shift": "Shift"
+        },
+        "mac": {
+          "mod": "Command",
+          "ctrl": "Control",
+          "alt": "Option",
+          "shift": "Shift"
+        }
+      },
+      "groups": {
+        "editing": "Editing"
+      },
+      "items": {
+        "undo": {
+          "name": "Undo",
+          "description": "Takes back the last step in the route planner, the ruler or the segment editor."
+        },
+        "redo": {
+          "name": "Redo",
+          "description": "Restores the step that was taken back."
+        }
+      }
     }
   },
   "units": {

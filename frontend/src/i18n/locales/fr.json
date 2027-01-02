@@ -2960,6 +2960,51 @@
         "owner_login_services": "Services connectés en tant que propriétaire",
         "unknown": "Détail inconnu"
       }
+    },
+    "shortcuts": {
+      "title": "Raccourcis clavier",
+      "description": "Raccourcis pour le clavier de cet ordinateur. Les modifications ne valent que pour ton compte dans ce navigateur.",
+      "press": "Appuie sur les nouvelles touches, Échap annule",
+      "none": "Désactivé",
+      "change": "Modifier",
+      "switchOff": "Désactiver",
+      "reset": "Réinitialiser",
+      "saveFailed": "Le navigateur n’a pas pu enregistrer le raccourci.",
+      "refused": {
+        "needsModifier": "Ajoute Ctrl ou Alt. Seules les touches de fonction marchent sans elles.",
+        "needsModifierOnMac": "Ajoute Commande ou Contrôle. Seules les touches de fonction marchent sans elles.",
+        "reserved": "Le navigateur ou le système d’exploitation a besoin de ces touches.",
+        "taken": "Ces touches sont déjà attribuées à « {{name}} ».",
+        "onlyModifiers": "Appuie en plus sur une autre touche.",
+        "typesCharacter": "Ces touches écrivent un caractère spécial."
+      },
+      "keys": {
+        "space": "Espace",
+        "other": {
+          "mod": "Ctrl",
+          "alt": "Alt",
+          "shift": "Maj"
+        },
+        "mac": {
+          "mod": "Commande",
+          "ctrl": "Contrôle",
+          "alt": "Option",
+          "shift": "Maj"
+        }
+      },
+      "groups": {
+        "editing": "Édition"
+      },
+      "items": {
+        "undo": {
+          "name": "Annuler",
+          "description": "Annule la dernière étape dans le planificateur, la règle ou l’éditeur de segments."
+        },
+        "redo": {
+          "name": "Rétablir",
+          "description": "Rétablit l’étape annulée."
+        }
+      }
     }
   },
   "units": {

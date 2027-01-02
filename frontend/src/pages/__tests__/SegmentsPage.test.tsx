@@ -85,6 +85,8 @@ vi.mock('@/lib/toast', () => ({
 }))
 
 vi.mock('@/providers/UserProvider', () => ({
+  ANONYMOUS_USER_ID: 'anon',
+  useCurrentUserId: () => 'anon',
   useUser: () => mockUserPrefs,
 }))
 
