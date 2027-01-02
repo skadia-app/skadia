@@ -366,6 +366,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 ### Fixed
 
 - A workshop change confirmed in chat is saved together with its result. If saving fails, the change rolls back too.
+- The rolling year comparison and the sport picker in its full-screen view count activities on the local day they began. On accounts without workshop history, activity rules use the local recording day to check the last day of gear use.
 - For accounts with many activities, Skadia finds out faster which recordings belong to the same trip.
 - Opening an old gear link in the workshop now leads to the current part even if the gear was converted to a part and later merged with another one.
 - New summits appear in the summit collection as soon as an import or a new evaluation of an activity is finished. The list could keep its old entries for some minutes.

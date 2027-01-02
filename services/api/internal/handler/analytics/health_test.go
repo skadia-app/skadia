@@ -7,7 +7,7 @@ import (
 
 // ---------------------------------------------------------------------------
 // TestGetHRVBackwardsCompat (F004)
-// GetHRV uses parseDateOnly, which silently drops activity-filter params
+// GetHRV uses parseDateOnlyBounds, which silently drops activity-filter params
 // (sport_type, tags, etc.). Both request variants must produce an identical
 // response. No fixture database is available, so the test verifies that both
 // code paths reach RequireUserID first and return 401 with an identical body,
@@ -41,7 +41,7 @@ func TestGetHRVBackwardsCompat(t *testing.T) {
 
 // ---------------------------------------------------------------------------
 // TestGetSleepBackwardsCompat (F004)
-// Same contract as GetHRV: parseDateOnly strips all non-date params.
+// Same contract as GetHRV: parseDateOnlyBounds strips all non-date params.
 // ---------------------------------------------------------------------------
 
 func TestGetSleepBackwardsCompat(t *testing.T) {
@@ -71,7 +71,7 @@ func TestGetSleepBackwardsCompat(t *testing.T) {
 
 // ---------------------------------------------------------------------------
 // TestGetWeightBackwardsCompat (F004)
-// Same contract as GetHRV: parseDateOnly strips all non-date params.
+// Same contract as GetHRV: parseDateOnlyBounds strips all non-date params.
 // ---------------------------------------------------------------------------
 
 func TestGetWeightBackwardsCompat(t *testing.T) {

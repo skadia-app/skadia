@@ -213,17 +213,23 @@ type automaticGearCandidate struct {
 // automaticCandidatesSQL reads each pair of the activities $2 and gear $3.
 // review is the condition for an undecided proposal.
 func automaticCandidatesSQL(review string) string {
-	return `SELECT g.id, a.id, a.started_at, coalesce(NOT g.is_retired OR a.started_at::date <= g.retired_at, false),
+	return `SELECT g.id, a.id, a.started_at, g.is_retired IS FALSE, g.retired_at,
+        CASE WHEN g.is_retired IS NOT FALSE AND g.retired_at IS NOT NULL THEN ` + recordingZonesSQL() + ` END,
         ` + review + `,
         EXISTS(SELECT FROM activity_gear_assignments aga
                WHERE aga.user_id=a.user_id AND aga.activity_id=a.id AND ((aga.role_key='primary' AND ($4 OR aga.gear_id=g.id))
                       OR (aga.source=ANY($5::text[]) AND (aga.role_key='primary' OR aga.gear_id=g.id))))
  FROM activities a JOIN gear g ON a.user_id=g.user_id AND g.id=ANY($3::uuid[]) AND g.` + workshop.NotConvertedSQL + `
- WHERE a.user_id=$1 AND a.id=ANY($2::uuid[])`
+ ` + outingParentJoinSQL + ` WHERE a.user_id=$1 AND a.id=ANY($2::uuid[])`
 }
 
 func scanAutomaticCandidate(row pgx.CollectableRow) (c automaticGearCandidate, err error) {
-	err = row.Scan(&c.id, &c.activityID, &c.started, &c.legacyValid, &c.review, &c.protected)
+	var retired *time.Time
+	var zones []*string
+	err = row.Scan(&c.id, &c.activityID, &c.started, &c.legacyValid, &retired, &zones, &c.review, &c.protected)
+	if err == nil && !c.legacyValid && retired != nil {
+		c.legacyValid = outingDay(c.started, zones...) <= retired.Format(time.DateOnly)
+	}
 	return c, err
 }
 

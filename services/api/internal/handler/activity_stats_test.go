@@ -1,12 +1,19 @@
 package handler
 
 import (
+	"context"
+	"encoding/json"
 	"maps"
+	"net/http/httptest"
 	"net/url"
 	"testing"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
 
 func TestActivitySportStatsRange(t *testing.T) {
@@ -15,10 +22,10 @@ func TestActivitySportStatsRange(t *testing.T) {
 		wantErr                          bool
 	}{
 		{name: "empty"},
-		{name: "date bounds", from: "2026-01-02", to: "2026-01-02", wantFrom: "2026-01-02T00:00:00Z", wantTo: "2026-01-02T23:59:59Z"},
+		{name: "date bounds", from: "2026-01-02", to: "2026-01-02", wantFrom: "2026-01-02T00:00:00Z", wantTo: "2026-01-02T00:00:00Z"},
 		{name: "timestamp bounds", from: "2026-01-02T03:04:05+01:00", to: "2026-01-02T06:07:08+01:00", wantFrom: "2026-01-02T03:04:05+01:00", wantTo: "2026-01-02T06:07:08+01:00"},
 		{name: "from only", from: "2026-01-02", wantFrom: "2026-01-02T00:00:00Z"},
-		{name: "to only", to: "2026-01-02", wantTo: "2026-01-02T23:59:59Z"},
+		{name: "to only", to: "2026-01-02", wantTo: "2026-01-02T00:00:00Z"},
 		{name: "invalid from", from: "not-a-date", wantErr: true},
 		{name: "invalid to", to: "not-a-date", wantErr: true},
 		{name: "reversed", from: "2026-01-03", to: "2026-01-02", wantErr: true},
@@ -32,14 +39,14 @@ func TestActivitySportStatsRange(t *testing.T) {
 				return
 			}
 			for _, bound := range []struct {
-				got  *time.Time
-				want string
-			}{{from, tc.wantFrom}, {to, tc.wantTo}} {
+				got       *database.SportStatsBound
+				want, raw string
+			}{{from, tc.wantFrom, tc.from}, {to, tc.wantTo, tc.to}} {
 				if bound.want == "" {
 					if bound.got != nil {
 						t.Fatalf("bound = %v, want nil", bound.got)
 					}
-				} else if bound.got == nil || bound.got.Format(time.RFC3339) != bound.want {
+				} else if bound.got == nil || bound.got.DateOnly != (len(bound.raw) == len(time.DateOnly)) || bound.got.Format(time.RFC3339) != bound.want {
 					t.Fatalf("bound = %v, want %s", bound.got, bound.want)
 				}
 			}
@@ -113,5 +120,25 @@ func TestActivityHRZonesCountTime(t *testing.T) {
 				t.Errorf("seconds per zone = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestSportTypeStatsLocalBounds(t *testing.T) {
+	pool, accounts := strict.Open(t)
+	h := Handler{DB: &database.DB{Pool: pool, Accounts: accounts}}
+	admin := testdb.Open(t)
+	seed := testdb.SeedOutings(t, admin)
+	if _, err := admin.Exec(t.Context(), "UPDATE activities SET started_at='2025-12-31T23:15:00Z',timezone='UTC+05:45' WHERE id=$1", seed.Activities["ride"]); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("GET", "/activities/sport-type-stats?from=2026-01-01&to=2025-12-31T23:30:00Z", nil)
+	ctx := dbaccount.As(context.WithValue(req.Context(), middleware.UserIDKey, seed.UserID), seed.UserID)
+	rr := httptest.NewRecorder()
+	h.GetSportTypeStats(rr, req.WithContext(ctx))
+	var result struct {
+		Sports []database.SportTypeStatRow `json:"sport_types"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &result); err != nil || len(result.Sports) != 1 || result.Sports[0].SportType != "cycling" || result.Sports[0].Count != 1 {
+		t.Errorf("mixed sport bounds: %s (%v)", rr.Body, err)
 	}
 }

@@ -150,12 +150,12 @@ func TestRecordsOfLegs(t *testing.T) {
 func TestSportTypeStatsCountOutings(t *testing.T) {
 	db := &DB{Pool: testdb.Open(t)}
 	seed := testdb.SeedOutings(t, db.Pool)
-	date := func(month time.Month, day int) *time.Time {
-		return new(time.Date(2026, month, day, 0, 0, 0, 0, time.UTC))
+	date := func(month time.Month, day int) *SportStatsBound {
+		return &SportStatsBound{Time: time.Date(2026, month, day, 0, 0, 0, 0, time.UTC)}
 	}
 	for _, tt := range []struct {
 		name, account string
-		from, to      *time.Time
+		from, to      *SportStatsBound
 		want          map[string]int
 	}{
 		{"all", seed.UserID, nil, nil, map[string]int{"multisport": 4, "cycling": 5, "running": 3, "swimming": 2, "alpine_skiing": 1}},

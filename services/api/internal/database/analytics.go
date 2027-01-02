@@ -338,13 +338,16 @@ func (db *DB) GetYearProgressionRolling(
 
 	// The window runs over one sum per day, also for days without an outing, and
 	// ends with the day before the date.
-	fromIdx := filter.nextArg()
-	query := fmt.Sprintf(`
+	var result []YearProgressionRollingRow
+	if err := db.withOutingSnapshot(ctx, userID, func(tx pgx.Tx, accountID string, cal OutingCalendar) error {
+		filter := cal.Apply(filter)
+		fromIdx := filter.nextArg()
+		query := fmt.Sprintf(`
 		WITH %[2]s,
 		daily AS (
-			SELECT started_at::date AS day, SUM(%[1]s) AS value
+			SELECT outing_day AS day, SUM(%[1]s) AS value
 			FROM outings
-			WHERE started_at >= $%[3]d::date - %[5]d AND started_at < $%[4]d::date
+			WHERE outing_day >= $%[3]d::date - %[5]d AND outing_day < $%[4]d::date
 			GROUP BY day
 		)
 		SELECT EXTRACT(YEAR FROM date)::int AS year, date, value
@@ -361,11 +364,9 @@ func (db *DB) GetYearProgressionRolling(
 		) windows
 		WHERE date >= $%[3]d::date AND (date - $%[3]d::date) %% %[6]d = 0
 		ORDER BY date`,
-		col, CountedOutingsSQL(metricCountingArea(col), filter), fromIdx, fromIdx+1, periodDays, step,
-	)
+			col, CountedOutingsSQL(metricCountingArea(col), filter), fromIdx, fromIdx+1, periodDays, step,
+		)
 
-	var result []YearProgressionRollingRow
-	if err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
 		rows, err := tx.Query(ctx, query, filter.QueryArgs(accountID, fromDate, toDate)...)
 		if err != nil {
 			return err

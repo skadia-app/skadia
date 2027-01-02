@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
 
@@ -92,7 +94,7 @@ func TestFiltersSelectOutings(t *testing.T) {
 	} {
 		t.Run(tt.query, func(t *testing.T) {
 			filter := mustParseFilters(t, httptest.NewRequest(http.MethodGet, "/analytics?"+tt.query, nil))
-			stats, err := db.GetLifetimeStats(t.Context(), seed.UserID, filter.outings(false))
+			stats, err := db.GetLifetimeStats(t.Context(), seed.UserID, filter.outings())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -110,7 +112,7 @@ func TestFiltersKeepAccountsApart(t *testing.T) {
 	seed := testdb.SeedOutings(t, db.Pool)
 	for query, want := range map[string]float64{"sport_type=multisport": 52000, "include_gear=" + seed.Shoes: 0} {
 		filter := mustParseFilters(t, httptest.NewRequest(http.MethodGet, "/analytics?"+query, nil))
-		stats, err := db.GetLifetimeStats(t.Context(), seed.OtherID, filter.outings(false))
+		stats, err := db.GetLifetimeStats(t.Context(), seed.OtherID, filter.outings())
 		if err != nil || stats.TotalDistanceM != want {
 			t.Errorf("%s: %+v, err = %v; want %v m", query, stats, err, want)
 		}
@@ -185,7 +187,7 @@ func TestOutingCalendarAcrossReaders(t *testing.T) {
 	update("merged", "Missing/Other", "2025-12-31T23:15:00Z")
 	filter := func(q string) database.OutingFilter {
 		f := mustParseFilters(t, httptest.NewRequest(http.MethodGet, "/analytics?"+q, nil))
-		return f.outings(false)
+		return f.outings()
 	}
 	f := filter("from=+2026-01-01+&to=2026-01-01&weekday=4&season=winter&sport_type=running")
 	for gran, key := range map[string]string{"day": "2026-01-01", "week": "2025-12-29", "month": "2026-01-01", "year": "2026-01-01"} {
@@ -236,5 +238,49 @@ func TestOutingCalendarAcrossReaders(t *testing.T) {
 		if err != nil || len(v) != 1 || v[0].Period.Format(time.DateOnly) != tc.date {
 			t.Errorf("%s %s: %+v %v", tc.zone, tc.at, v, err)
 		}
+	}
+}
+
+func TestRollingLocalDayFilters(t *testing.T) {
+	pool, accounts := strict.Open(t)
+	h := Handler{DB: &database.DB{Pool: pool, Accounts: accounts}}
+	seed := testdb.SeedOutings(t, testdb.Open(t))
+	// Sunday in March at the start, Saturday in February in UTC.
+	_, err := testdb.Open(t).Exec(t.Context(), `UPDATE activities SET started_at='2026-02-28T23:15:00Z',timezone='UTC+05:45' WHERE id=$1`, seed.Activities["ride"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/analytics/year-progression-rolling?from=2026-03-01&to=2026-03-02&period_days=1&weekday=0&season=fruehling", nil)
+	ctx := dbaccount.As(context.WithValue(req.Context(), middleware.UserIDKey, seed.UserID), seed.UserID)
+	rr := httptest.NewRecorder()
+	h.GetYearProgressionRolling(rr, req.WithContext(ctx))
+	var result YearProgressionRollingResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &result); err != nil || len(result.Years) != 1 {
+		t.Fatalf("rolling: %s (%v)", rr.Body, err)
+	}
+	if points := result.Years[0].Points; len(points) != 2 || points[0].Value != 0 || points[1].Value != 30000 {
+		t.Errorf("rolling points: %+v", points)
+	}
+}
+
+func TestRollingAccountDates(t *testing.T) {
+	pool, accounts := strict.Open(t)
+	h := Handler{DB: &database.DB{Pool: pool, Accounts: accounts}}
+	admin := testdb.Open(t)
+	seed := testdb.SeedOutings(t, admin)
+	// Choose a zone whose calendar day differs from UTC at test time.
+	zone, offset := "Etc/GMT+12", -12
+	if time.Now().UTC().Hour() >= 12 {
+		zone, offset = "Pacific/Kiritimati", 14
+	}
+	if _, err := admin.Exec(t.Context(), "UPDATE users SET timezone=$1 WHERE id=$2", zone, seed.UserID); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/analytics/year-progression-rolling", nil)
+	ctx := dbaccount.As(context.WithValue(req.Context(), middleware.UserIDKey, seed.UserID), seed.UserID)
+	from, end, dimensions, ok := h.rollingDates(httptest.NewRecorder(), req.WithContext(ctx), seed.UserID)
+	today := database.CalendarDay(time.Now().UTC().Add(time.Duration(offset) * time.Hour))
+	if !ok || !end.Equal(today) || !from.Equal(time.Date(today.Year()-5, 1, 1, 0, 0, 0, 0, time.UTC)) || dimensions.From != "" {
+		t.Errorf("span %v to %v, filter %q, want account day %v", from, end, dimensions.From, today)
 	}
 }
