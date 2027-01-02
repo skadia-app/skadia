@@ -24,13 +24,8 @@ import (
 
 const (
 	recentDays = database.GarminRecentDays
-	// partRequests is how many requests a kind with one for each day sends within
-	// partPause if there are many days to read.
-	partRequests = 300
-	partPause    = time.Hour
-	// A day can take two attempts, a check of other ones and the list for that.
-	otherDays     = 3
-	requestsOfDay = 2 + otherDays + 1
+	// otherDays are asked for to find out whether a failure is due to a day.
+	otherDays = 3
 )
 
 // healthStart is how far back the list of days and the weights are read.
@@ -68,12 +63,15 @@ type healthPart struct {
 
 // kindError means that a kind cannot be read now. Others can.
 type kindError struct {
-	kind    database.GarminHealthKind
+	kind database.GarminHealthKind
+	// problem is empty if only the requests for single days are used up.
 	problem string
-	until   time.Time // for GarminProblemThrottled
+	until   time.Time // without a problem and for GarminProblemThrottled
 }
 
-func (e *kindError) Error() string { return "garmin health values: " + e.problem }
+func (e *kindError) Error() string {
+	return "garmin health values: " + cmp.Or(e.problem, "no more single days now")
+}
 
 // endError ends the fetch.
 type endError struct {
@@ -143,6 +141,9 @@ func (p *pass) note(ctx context.Context, err error) error {
 	if !ok {
 		return err
 	}
+	if e.problem == "" {
+		return p.change(ctx, e.kind, func(h *database.GarminHealth) { h.RetryAt = &e.until })
+	}
 	throttled, retry := e.problem == database.GarminProblemThrottled, time.Now().Add(database.GarminHealthRetry)
 	again := p.c.HealthOf(e.kind).Problem == database.GarminProblemThrottled
 	if throttled && (!again || e.until.After(retry)) {
@@ -173,7 +174,7 @@ func (p *pass) recent(ctx context.Context, kind database.GarminHealthKind) error
 	if kind == database.GarminWeight && year {
 		first = healthStart
 	}
-	_, err := p.period(ctx, kind, first, p.health.today, 0, func(h *database.GarminHealth) {
+	_, err := p.period(ctx, kind, first, p.health.today, func(h *database.GarminHealth) {
 		h.Problem, h.ReadAt = "", new(p.c.Began())
 		if year {
 			h.YearRead = &p.health.today
@@ -190,11 +191,10 @@ func (p *pass) recent(ctx context.Context, kind database.GarminHealthKind) error
 
 // period reads the days from first to last. If nothing stops it, done is true and
 // finish changes the state together with what became of them. Kinds with one request
-// for each day go through the single days, where most is that of a part that has
-// begun, or 0.
-func (p *pass) period(ctx context.Context, kind database.GarminHealthKind, first, last time.Time, most int, finish func(*database.GarminHealth)) (done bool, err error) {
+// for each day go through the single days.
+func (p *pass) period(ctx context.Context, kind database.GarminHealthKind, first, last time.Time, finish func(*database.GarminHealth)) (done bool, err error) {
 	if kind.ByDay() {
-		if done, err = p.singleDays(ctx, kind, first, last, most); err != nil || !done {
+		if done, err = p.singleDays(ctx, kind, first, last); err != nil || !done {
 			return false, err
 		}
 		return true, p.change(ctx, kind, finish)
@@ -210,10 +210,10 @@ func (p *pass) period(ctx context.Context, kind database.GarminHealthKind, first
 }
 
 // singleDays reads the worn days of a period that were not read yet, the newest
-// first, and notes each of them. Many have the limits of a part, at which it ends
-// with done being false. The last day on which the watch was worn is read again
+// first, and notes each of them. If there are many, it ends with done being false
+// once the fetch ran long enough. The last day on which the watch was worn is read again
 // until there is a later one, because the watch can still send values for it.
-func (p *pass) singleDays(ctx context.Context, kind database.GarminHealthKind, first, last time.Time, most int) (done bool, err error) {
+func (p *pass) singleDays(ctx context.Context, kind database.GarminHealthKind, first, last time.Time) (done bool, err error) {
 	if listed, err := p.dayListed(ctx, p.health.today); err != nil || !listed {
 		return false, err
 	}
@@ -223,13 +223,9 @@ func (p *pass) singleDays(ctx context.Context, kind database.GarminHealthKind, f
 	}
 	read := p.c.HealthOf(kind).ReadDays
 	days = slices.DeleteFunc(days, func(day time.Time) bool { return slices.ContainsFunc(read, day.Equal) })
-	if most == 0 && len(days) > recentDays+1 {
-		if most, err = p.beginPart(ctx, kind); err != nil {
-			return false, err
-		}
-	}
+	many := len(days) > recentDays+1
 	for _, day := range days {
-		if most > 0 && (p.asked+requestsOfDay > most || time.Now().After(p.until)) {
+		if many && time.Now().After(p.until) {
 			return false, nil
 		}
 		var part healthPart
@@ -261,14 +257,6 @@ func (p *pass) wornAfter(day time.Time) bool {
 	return false
 }
 
-// beginPart begins with many requests of a kind and returns the number of requests
-// at which to stop. The time of the next part is stored before the first one, so
-// that no restart gets around the limit.
-func (p *pass) beginPart(ctx context.Context, kind database.GarminHealthKind) (most int, err error) {
-	err = p.change(ctx, kind, func(h *database.GarminHealth) { h.RetryAt = new(time.Now().Add(partPause)) })
-	return p.asked + partRequests, err
-}
-
 // add notes what became of a period.
 func (p *pass) add(h *database.GarminHealth, first, last time.Time, part healthPart) {
 	h.FirstDay = earliest(h.FirstDay, part.first)
@@ -296,18 +284,11 @@ func (p *pass) history(ctx context.Context, kind database.GarminHealthKind) erro
 	if !p.c.HistoryDue(kind) {
 		return nil
 	}
-	most := 0
-	if kind.ByDay() {
-		var err error
-		if most, err = p.beginPart(ctx, kind); err != nil {
-			return err
-		}
-	}
 	end, step := p.historyEnd(kind), cmp.Or(daysPerRequest[kind], recentDays)
 	for !p.c.HealthOf(kind).Complete && time.Now().Before(p.until) {
 		last := p.c.HealthOf(kind).ReadBackTo.AddDate(0, 0, -1)
 		first := later(last.AddDate(0, 0, 1-step), end)
-		if done, err := p.period(ctx, kind, first, last, most, func(h *database.GarminHealth) {
+		if done, err := p.period(ctx, kind, first, last, func(h *database.GarminHealth) {
 			h.WentBackTo(first)
 			h.Complete = !first.After(end)
 		}); err != nil || !done {
@@ -398,7 +379,7 @@ func (p *pass) othersThan(ctx context.Context, day time.Time) (others []time.Tim
 // aboutKind tells that a request failed for a reason other than too many.
 func aboutKind(err error) bool {
 	e, ok := errors.AsType[*kindError](err)
-	return ok && e.problem != database.GarminProblemThrottled
+	return ok && e.problem != "" && e.problem != database.GarminProblemThrottled
 }
 
 // wornDays returns the days of a period on which the watch was worn, the newest
@@ -470,7 +451,13 @@ func (p *pass) request(ctx context.Context, kind database.GarminHealthKind, read
 	if err := p.DB.CheckGarminFetch(ctx, p.user, p.c); err != nil {
 		return err
 	}
-	p.asked++
+	if kind.ByDay() {
+		if full, err := p.DB.CountGarminDayRequest(ctx, p.user); err != nil {
+			return err
+		} else if full != nil {
+			return &kindError{kind: kind, until: *full}
+		}
+	}
 	err := p.ask(ctx, func(s *garminapi.Session) error { return read(s, model.ExportStateAt(time.Now().In(p.health.zone))) })
 	_, closed := errors.AsType[*accessError](err)
 	if !closed && errors.Is(err, garminapi.ErrRejected) && !p.answered {

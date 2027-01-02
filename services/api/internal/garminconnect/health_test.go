@@ -171,7 +171,8 @@ func (a *healthAccount) wantDone(step string) {
 // older, for whole days also the days of all values.
 func (a *healthAccount) later(d time.Duration) {
 	a.t.Helper()
-	a.exec(`UPDATE garmin_connections SET next_fetch_at = next_fetch_at - $2::interval, throttled_until = throttled_until - $2::interval WHERE user_id = $1`, a.user, d)
+	a.exec(`UPDATE garmin_connections SET next_fetch_at = next_fetch_at - $2::interval, throttled_until = throttled_until - $2::interval,
+		day_requests = ARRAY(SELECT at - $2::interval FROM unnest(day_requests) at) WHERE user_id = $1`, a.user, d)
 	a.exec(`UPDATE garmin_health SET due_at = due_at - $2::interval, retry_at = retry_at - $2::interval, read_at = read_at - $2::interval WHERE user_id = $1`, a.user, d)
 	if days := int(d / (24 * time.Hour)); days > 0 {
 		a.age(days)
@@ -301,7 +302,7 @@ func TestFetchHealth(t *testing.T) {
 	}
 
 	// Nothing changed, so nothing follows.
-	a.later(partPause)
+	a.later(time.Hour)
 	a.change(func(c *database.GarminConnection) { c.IntervalMinutes = 15 })
 	a.fetch("once more", tasks.ErrNothingToDo)
 	if a.wantDue("once more", time.Hour); a.published != 1 {
@@ -361,7 +362,7 @@ func TestFetchHealth_Interrupted(t *testing.T) {
 					if garmintest.AskedFor(r).Kind != "" {
 						requests++
 					}
-					return requests == 5 && tc.stop(a, cancel, w)
+					return requests == 8+runs%4 && tc.stop(a, cancel, w) // never the same place
 				})
 				a.ctx = ctx
 				if err := a.fetcher.Fetch(ctx, a.user, a); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, tasks.ErrNothingToDo) {
@@ -400,14 +401,14 @@ func TestFetchHealth_LongHistory(t *testing.T) {
 	a.change(func(c *database.GarminConnection) { c.IntervalMinutes = 0 })
 	a.fetch("first part", nil, 2, 1)
 	a.wantState("first part", counts{Present: 2}, "", -1)
-	if n := a.count()[garmintest.FitnessAge]; n < 290 || n > partRequests {
+	if n := a.count()[garmintest.FitnessAge]; n < 290 || n > database.GarminDayRequests {
 		t.Errorf("asked %d times", n)
 	}
 	c := a.connection()
 	if h := c.HealthOf(database.GarminFitnessAge); h.Complete || c.FetchedAt == nil {
 		t.Errorf("%+v", h)
 	}
-	a.wantDue("first part", partPause)
+	a.wantDue("first part", time.Hour)
 	for range 2 { // neither a restart nor the account gets around it
 		a.change(func(c *database.GarminConnection) {
 			c.SwitchHealth(database.GarminFitnessAge, false)
@@ -423,7 +424,7 @@ func TestFetchHealth_LongHistory(t *testing.T) {
 		a.exec(`DELETE FROM deleted_recordings WHERE user_id = $1`, a.user)
 	}
 	for range 2 {
-		a.later(partPause)
+		a.later(time.Hour)
 		a.fetch("next part", tasks.ErrNothingToDo)
 	}
 	a.wantValues("all parts", a.expected())
@@ -620,10 +621,10 @@ func TestFetchHealth_ManyDays(t *testing.T) {
 	a.fitnessAges()
 	a.fetch("first part", tasks.ErrNothingToDo)
 	asked := a.fitnessAges()
-	if len(asked) < 290 || len(asked) > partRequests || asked[0] != a.day(0) {
+	if len(asked) < 290 || len(asked) > database.GarminDayRequests || asked[0] != a.day(0) {
 		t.Errorf("asked %d times, first for %s", len(asked), asked[0])
 	}
-	a.wantDue("first part", partPause)
+	a.wantDue("first part", time.Hour)
 	a.change(func(*database.GarminConnection) {})
 	a.fetch("no sooner on request", tasks.ErrNothingToDo)
 	if n := len(a.fitnessAges()); n > 0 {
@@ -651,7 +652,7 @@ func TestFetchHealth_ManyDays(t *testing.T) {
 	runs := 0
 	for ; runs < 20 && a.connection().HealthOf(database.GarminFitnessAge).ReadAt == nil; runs++ {
 		throttleAt(8)
-		a.later(partPause)
+		a.later(time.Hour)
 		a.fetch("throttled", tasks.ErrNothingToDo)
 		if a.connection().HealthOf(database.GarminFitnessAge).ReadAt == nil {
 			wantWait("went on", 15*time.Minute)

@@ -51,6 +51,10 @@ const (
 // are not read more often either.
 const GarminHealthRetry = time.Hour
 
+// GarminDayRequests is how many requests for a single day Garmin gets within an
+// hour, of all kinds with one for each day together.
+const GarminDayRequests = 300
+
 // How far back the recent days reach: once a day a year, because a watch can send
 // its values weeks later, otherwise GarminRecentDays.
 const (
@@ -80,8 +84,8 @@ type GarminHealth struct {
 	// SkippedDays could not be read or stored.
 	SkippedDays []time.Time
 	// Problem tells why the last attempt failed. The next one waits until RetryAt.
-	// Without a problem that time applies to the history, and to all of a kind with
-	// one request for each day.
+	// Without a problem a kind with one request for each day waits for the next
+	// ones until then.
 	Problem string
 	RetryAt *time.Time
 
@@ -175,11 +179,7 @@ func (c *GarminConnection) SwitchHealth(kind GarminHealthKind, on bool) {
 		h.Enabled = on
 		return
 	}
-	fresh := GarminHealth{Kind: kind, Enabled: true}
-	if h.Problem == "" {
-		fresh.RetryAt = h.RetryAt // as often as it is turned on
-	}
-	*h = fresh
+	*h = GarminHealth{Kind: kind, Enabled: true}
 }
 
 // readsHealth tells whether a kind is fetched, for itself or for others.
@@ -316,6 +316,26 @@ func checkGarminFetch(ctx context.Context, q Querier, userID string, fetch *Garm
 		return ErrGarminOutdated
 	}
 	return nil
+}
+
+// CountGarminDayRequest notes a request for a single day before it is sent, so that
+// neither a restart nor another kind gets around the limit. That it is sent again at
+// once, for example with a new token, does not count. With GarminDayRequests
+// within the last hour it notes none, and returns when all of them are over.
+func (db *DB) CountGarminDayRequest(ctx context.Context, userID string) (full *time.Time, err error) {
+	tag, err := db.Pool.Exec(ctx, `
+		UPDATE garmin_connections SET day_requests = ARRAY(SELECT at FROM unnest(day_requests) at WHERE at > clock_timestamp() - interval '1 hour') || clock_timestamp()
+		WHERE user_id = $1 AND (SELECT count(*) FROM unnest(day_requests) at WHERE at > clock_timestamp() - interval '1 hour') < $2`, userID, GarminDayRequests)
+	if err == nil && tag.RowsAffected() == 0 {
+		err = db.Pool.QueryRow(ctx, `SELECT (SELECT max(at) FROM unnest(day_requests) at) + interval '1 hour' FROM garmin_connections WHERE user_id = $1`, userID).Scan(&full)
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrGarminOutdated // no longer connected
+	}
+	if err != nil {
+		return nil, fmt.Errorf("count Garmin requests: %w", err)
+	}
+	return full, nil
 }
 
 // ChangeGarminHealth changes the state of a kind, also in fetch. It returns
