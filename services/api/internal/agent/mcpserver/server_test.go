@@ -398,7 +398,7 @@ func TestManyCalls(t *testing.T) {
 		s := New(core, 8)
 		answers := map[string]int{}
 		var wg sync.WaitGroup
-		for i := range 40 {
+		start := func(i int) {
 			tool := "query"
 			if i%4 == 0 {
 				tool = "alone"
@@ -416,10 +416,20 @@ func TestManyCalls(t *testing.T) {
 				mu.Unlock()
 			})
 		}
+		// Most calls are turned away at once. Two that run alone come first, so that
+		// they are always among the accepted ones.
+		start(4)
+		start(8)
 		synctest.Wait()
-		start := time.Now()
-		if got := serve(t, s, request(signedIn(t.Context(), "b", "other"), older, "tools/call", call("query"))); got.text() != "{}" || time.Since(start) > 3*time.Second {
-			t.Errorf("the other account waited %s: %s", time.Since(start), got.raw)
+		for i := range 40 {
+			if i != 4 && i != 8 {
+				start(i)
+			}
+		}
+		synctest.Wait()
+		began := time.Now()
+		if got := serve(t, s, request(signedIn(t.Context(), "b", "other"), older, "tools/call", call("query"))); got.text() != "{}" || time.Since(began) > 3*time.Second {
+			t.Errorf("the other account waited %s: %s", time.Since(began), got.raw)
 		}
 		wg.Wait()
 		if most > 3 || mostAlone != 1 || answers[textBusy] == 0 || answers["{}"] == 0 {
