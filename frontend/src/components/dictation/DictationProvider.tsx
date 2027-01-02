@@ -163,7 +163,8 @@ function useAvailability(): { availability: DictationAvailability; refresh: () =
     queryFn: async () => {
       const status = await getSpeech()
       // Without a click: whoever signs in first finds the model there later.
-      return status.state === 'missing' ? prepareSpeech() : status
+      // Where the browser never gives the microphone, nobody could use it.
+      return status.state === 'missing' && microphoneAllowedHere() ? prepareSpeech() : status
     },
     enabled: featureConfigured(capabilities, 'ml_service'),
     refetchInterval: STATUS_REFRESH_MS,

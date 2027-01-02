@@ -236,9 +236,10 @@ describe('availability', () => {
     expect(screen.getAllByRole('button', { name: 'Diktieren' })).toHaveLength(2)
   })
 
-  it('says that the microphone needs HTTPS', async () => {
+  it.each(['ready', 'missing'] as const)('says that the microphone needs HTTPS when the model is %s', async state => {
     mocks.allowed.mockReturnValue(false)
-    await show()
+    await show(state)
+    expect(mocks.prepareSpeech).not.toHaveBeenCalled()
     expect(
       screen.getAllByRole('button', { name: 'Der Browser gibt das Mikrofon nur über HTTPS oder auf localhost frei.' }),
     ).toHaveLength(2)
