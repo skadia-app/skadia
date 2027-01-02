@@ -85,6 +85,26 @@ func TestPlanCompletionTimeoutFinal(t *testing.T) {
 	}
 }
 
+func TestPlanCompletionServiceHoldoff(t *testing.T) {
+	now := time.Now()
+	s := intervalSchedule(180)
+	def := &Definition{Key: "t", Retry: []time.Duration{3 * time.Minute, 6 * time.Minute}}
+	fail := outcome{kind: outcomeFailed, text: "rate limited"}
+	s.ConsecutiveFailures = 2
+	for attempt := 1; attempt <= 2; attempt++ {
+		u := planCompletion(s, def, fail, runInfo{}, now)
+		s.RetryAttempt, s.LastError, s.LastStatus = u.retryAttempt, u.lastError, u.lastStatus
+		wait := &SkippedError{PreserveFailures: true, RetryAfter: 12 * time.Minute}
+		u = planCompletion(s, def, classify(wait, false, context.Background()), runInfo{}, now)
+		if u.notify || u.retryAttempt != attempt || u.consecutiveFailures != 2 || *u.lastError != "rate limited" || *u.lastStatus != "failed" || *u.nextTrigger != TriggerRetry || !u.next.Equal(now.Add(wait.RetryAfter)) {
+			t.Fatalf("hold-off: %+v", u)
+		}
+	}
+	if u := planCompletion(s, def, fail, runInfo{}, now); !u.notify || u.consecutiveFailures != 3 {
+		t.Fatalf("third failed request: %+v", u)
+	}
+}
+
 func TestPlanCompletionSkipAndSuccess(t *testing.T) {
 	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
 	def := &Definition{Key: "t"}

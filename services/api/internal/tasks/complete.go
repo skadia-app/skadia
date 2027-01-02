@@ -225,6 +225,15 @@ func planCompletion(s scheduleRow, def *Definition, o outcome, run runInfo, now 
 		u.rerunRequested = false
 		u.pendingEvent = mergeEvents(run.event, s.PendingEvent)
 	case outcomeSuccess, outcomeSkipped:
+		if o.skip != nil && o.skip.PreserveFailures && !o.skip.Final {
+			n := now.Add(max(o.skip.RetryAfter, minSkipRetry))
+			u.next, u.nextTrigger = &n, nil
+			if s.RetryAttempt > 0 {
+				u.nextTrigger = new(TriggerRetry)
+			}
+			u.pendingEvent = mergeEvents(run.event, s.PendingEvent)
+			break
+		}
 		u.consecutiveFailures = 0
 		u.retryAttempt = 0
 		u.lastError = nil
