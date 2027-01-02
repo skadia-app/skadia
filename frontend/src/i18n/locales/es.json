@@ -11782,6 +11782,7 @@
           "retroactive": "Incluir las cargas anteriores al reprocesar",
           "unknownTarget": "Destino desconocido",
           "selectedActivities": "Actividades en la selección",
+          "reachesOlder": "La regla también puede cambiar actividades que ya existían antes.",
           "onlyMatching": "La regla solo cambia las que cumplen sus condiciones."
         },
         "externalRead": {

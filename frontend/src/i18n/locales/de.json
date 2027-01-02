@@ -11782,6 +11782,7 @@
           "retroactive": "Beim Neuverarbeiten frühere Uploads einbeziehen",
           "unknownTarget": "Unbekanntes Ziel",
           "selectedActivities": "Aktivitäten in der Auswahl",
+          "reachesOlder": "Die Regel kann auch Aktivitäten ändern, die es vor ihr schon gab.",
           "onlyMatching": "Die Regel ändert davon nur die Aktivitäten, auf die sie passt."
         },
         "externalRead": {

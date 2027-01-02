@@ -11782,6 +11782,7 @@
           "retroactive": "Include earlier uploads when reprocessing",
           "unknownTarget": "Unknown target",
           "selectedActivities": "Activities in the selection",
+          "reachesOlder": "The rule can also change activities that existed before it.",
           "onlyMatching": "The rule only changes those that match it."
         },
         "externalRead": {

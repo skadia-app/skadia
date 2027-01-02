@@ -11782,6 +11782,7 @@
           "retroactive": "Inclure les imports antérieurs lors du retraitement",
           "unknownTarget": "Cible inconnue",
           "selectedActivities": "Activités dans la sélection",
+          "reachesOlder": "La règle peut aussi modifier des activités qui existaient avant elle.",
           "onlyMatching": "La règle ne modifie que celles auxquelles elle correspond."
         },
         "externalRead": {
