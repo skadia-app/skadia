@@ -51,6 +51,7 @@ func wireAgent(h *handler.Handler, cfg *config.Config) {
 		Confirm:            confirmMgr,
 		Access:             agent.StoredAccess(db),
 		PrepareUpload:      h.PrepareUpload(cfg.JWTSecretBytes),
+		KeepReceipt:        h.KeepReceipt,
 	}
 	gateway := agenttools.NewGateway(toolRegistry, toolDeps)
 	chatTrustStore := agent.NewPostgresTrustStore(db)

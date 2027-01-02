@@ -1,9 +1,11 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
 
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
@@ -99,4 +101,18 @@ func (h *Handler) startDocumentEvaluation(ctx context.Context, doc *uploadedDocu
 		doc.ProcessingStatus = "failed"
 	}
 	return err
+}
+
+// KeepReceipt stores the PDF of a receipt that a program handed over, as an
+// uploaded document. discard removes it unless a document refers to it by then.
+func (h *Handler) KeepReceipt(ctx context.Context, userID, name, hash string, content []byte) (fileID string, discard func(), err error) {
+	if h.ShadowFS == nil {
+		return "", nil, agent.ErrFunctionUnavailable
+	}
+	file, err := h.ShadowFS.Put(ctx, shadowfs.FileEntry{UserID: userID, FileType: "document", ContentType: "application/pdf", FileName: name,
+		SizeBytes: int64(len(content)), FileHash: hash, Tags: map[string]string{"doc_type": "receipt"}}, bytes.NewReader(content))
+	if err != nil {
+		return "", nil, err
+	}
+	return file.ID, func() { h.discardUploadedFile(ctx, userID, file.ID) }, nil
 }

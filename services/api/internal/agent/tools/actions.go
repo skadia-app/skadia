@@ -701,7 +701,7 @@ type completedWrite struct {
 // runWrite lends the transaction to the tool and reserves any follow-up job
 // before either kind of caller saves the outcome.
 func (e *ExecutionEnvelope) runWrite(ctx context.Context, tx pgx.Tx, tool *Tool, row *database.AgentAuditRow, payload *PreparedWrite, taken []byte, operation *operationCall) (out completedWrite) {
-	deps := &WriteExecutionDeps{imports: payload.imports, Deps: e.Deps, Tx: tx, Taken: taken, AfterCommit: &out.saved.hooks}
+	deps := &WriteExecutionDeps{imports: payload.imports, account: payload.account, Deps: e.Deps, Tx: tx, Taken: taken, AfterCommit: &out.saved.hooks}
 	out.execErr = e.Deps.DB.Accounts.InAgent(ctx, tx, func(call context.Context) error {
 		out.saved.call = call
 		request := database.WithWorkshopRequest(call, fmt.Sprintf("assistant-action:%d", row.ID))
@@ -844,6 +844,7 @@ func (e *ExecutionEnvelope) preparePayload(ctx context.Context, tool *Tool, prep
 			out.Preview = prepared.Preview
 			out.ExternalScopes = prepared.ExternalScopes
 			out.imports = prepared.imports
+			out.account = prepared.account
 			out.ExternalApproval = prepared.ExternalApproval
 			out.RequireManualConfirm = prepared.RequireManualConfirm
 			out.checkPending = prepared.checkPending

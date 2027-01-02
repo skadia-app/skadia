@@ -11111,6 +11111,7 @@
         "add_gear_component": "Crear un componente del equipamiento",
         "update_gear_component_status": "Modificar estado del componente",
         "record_gear_service_event": "Registrar evento de service",
+        "record_receipt": "Registrar justificante",
         "create_chain_rotation": "Crear rotación de cadenas",
         "mount_workshop_parts": "Montar piezas del taller",
         "update_gear_default_predicates": "Modificar las reglas predeterminadas del equipamiento",
@@ -12150,6 +12151,9 @@
         },
         "record_gear_service_event": {
           "summary": "Registrar {{description}} del componente {{component}} el {{date}}"
+        },
+        "record_receipt": {
+          "summary": "Justificante {{number}} de {{seller}}"
         },
         "create_chain_rotation": {
           "summary": "Crear la rotación de cadenas {{name}} para el equipamiento {{gear}} con {{count}} componentes",

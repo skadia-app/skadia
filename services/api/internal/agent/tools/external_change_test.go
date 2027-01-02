@@ -59,7 +59,7 @@ func TestTextsOfExternalChanges(t *testing.T) {
 			t.Errorf("%s belongs to no area", name)
 		}
 	}
-	if enabled != 27 {
+	if enabled != 28 {
 		t.Errorf("%d changes from outside", enabled)
 	}
 }

@@ -58,7 +58,7 @@ func (s *agentServer) upload(router http.Handler, token string, body io.Reader, 
 		Format string
 		Size   int `json:"size_bytes"`
 	}
-	if json.Unmarshal(w.Body.Bytes(), &file) != nil || file.ID == "" || file.Format != "gpx" || file.Size <= 0 {
+	if json.Unmarshal(w.Body.Bytes(), &file) != nil || file.ID == "" || file.Format != "gpx" && file.Format != "pdf" || file.Size <= 0 {
 		s.t.Fatal("no file returned")
 	}
 	return file.ID

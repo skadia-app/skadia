@@ -175,6 +175,8 @@ type openPendingCheck func(context.Context) (check func(context.Context) error, 
 type PreparedWrite struct {
 	// Parsed files are carried only within the call, never in the arguments or log.
 	imports *importBatch
+	// account is set if the account itself has to work on the change too.
+	account accountWork
 	// Additional scopes used by the final change, including data loaded during preparation.
 	ExternalScopes []agent.ReadScope
 	// ExternalApproval says that the user has to release this change if a
@@ -195,6 +197,7 @@ type PreparedWrite struct {
 type WriteExecutionDeps struct {
 	imports *importBatch
 	*Deps
+	account          accountWork
 	Tx               pgx.Tx
 	workshop         *database.WorkshopWriter
 	externalWorkshop bool
@@ -252,6 +255,7 @@ type Deps struct {
 	// of programs, or nothing if the installation does not know its own.
 	ApprovalPage  func() string
 	PrepareUpload func(context.Context, string) (any, error)
+	KeepReceipt   KeepReceipt
 }
 
 type RouteGoalSuggester func(ctx context.Context, userID string, req RouteGoalSuggestionRequest) (RouteGoalSuggestionResponse, error)
@@ -293,6 +297,7 @@ func RegisterAll(reg *Registry) {
 	RegisterDocumentTools(reg)
 	RegisterEntityTools(reg)
 	RegisterGearTools(reg)
+	reg.Register(RecordReceiptTool())
 	RegisterGeoTools(reg)
 	RegisterHealthTools(reg)
 	RegisterMiscWriteTools(reg)

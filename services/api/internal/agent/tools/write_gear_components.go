@@ -60,32 +60,35 @@ var recordGearServiceEventInputSchema = json.RawMessage(`{
   "additionalProperties": false
 }`)
 
+// gearPredicatesSchema is a list of sports that a gear is the default for.
+const gearPredicatesSchema = `{
+  "type": "array",
+  "items": {
+    "type": "object",
+    "properties": {
+      "sport_type": {"type": "string", "minLength": 1},
+      "sub_type": {"type": "string"},
+      "modifiers": {
+        "type": "object",
+        "properties": {
+          "is_electric": {"type": "boolean"},
+          "is_indoor": {"type": "boolean"},
+          "is_virtual": {"type": "boolean"},
+          "is_commute": {"type": "boolean"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "required": ["sport_type"],
+    "additionalProperties": false
+  }
+}`
+
 var updateGearDefaultPredicatesInputSchema = json.RawMessage(`{
   "type": "object",
   "properties": {
     "gear_id": {"type": "string", "minLength": 1},
-    "predicates": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "properties": {
-          "sport_type": {"type": "string", "minLength": 1},
-          "sub_type": {"type": "string"},
-          "modifiers": {
-            "type": "object",
-            "properties": {
-              "is_electric": {"type": "boolean"},
-              "is_indoor": {"type": "boolean"},
-              "is_virtual": {"type": "boolean"},
-              "is_commute": {"type": "boolean"}
-            },
-            "additionalProperties": false
-          }
-        },
-        "required": ["sport_type"],
-        "additionalProperties": false
-      }
-    }
+    "predicates": ` + gearPredicatesSchema + `
   },
   "required": ["gear_id", "predicates"],
   "additionalProperties": false
