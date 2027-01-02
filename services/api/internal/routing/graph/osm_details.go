@@ -9,6 +9,10 @@ type wayDetails map[string]string
 // applyDetails adds what the details say to the tags of the way.
 func (t *RawTags) applyDetails(d wayDetails) {
 	t.Vehicle = d["vehicle"]
+	// A way marked or built for mountain bikes is as good as a route for them.
+	if d["mtb"] == "designated" || d["mtb:scale:imba"] != "" {
+		t.MtbRoute = true
+	}
 	t.applyOneway(d)
 	if d["motorroad"] == "yes" {
 		// Closed by law, whatever other tags of the way release.

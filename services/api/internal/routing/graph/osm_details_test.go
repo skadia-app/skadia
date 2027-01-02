@@ -22,6 +22,10 @@ func TestApplyDetails(t *testing.T) {
 		{"vehicle", RawTags{Highway: "track", Access: "yes"}, wayDetails{"vehicle": "private"},
 			RawTags{Highway: "track", Access: "yes", Vehicle: "private"}},
 
+		{"trail marked for mountain bikes", RawTags{Highway: "path"}, wayDetails{"mtb": "designated"}, RawTags{Highway: "path", MtbRoute: true}},
+		{"trail built for mountain bikes", RawTags{Highway: "path"}, wayDetails{"mtb:scale:imba": "2"}, RawTags{Highway: "path", MtbRoute: true}},
+		{"trail open to mountain bikes", RawTags{Highway: "path"}, wayDetails{"mtb": "yes"}, RawTags{Highway: "path"}},
+
 		{"one-way against the line", oneway(true, true), nil,
 			RawTags{Highway: "residential", Oneway: true, OnewayBicycle: true, OnewayReverse: true}},
 		{"one-way for bikes only", RawTags{Highway: "cycleway"}, wayDetails{"oneway:bicycle": "yes"},

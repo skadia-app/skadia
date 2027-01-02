@@ -102,7 +102,7 @@ for _, no in ipairs({'no', 'false', '0'}) do
 end
 
 -- The routing tiles read these tags by name.
-for _, key in ipairs({'motorroad', 'vehicle', 'oneway:bicycle', 'oneway:mtb', 'oneway:foot'}) do
+for _, key in ipairs({'motorroad', 'vehicle', 'mtb', 'mtb:scale:imba', 'oneway:bicycle', 'oneway:mtb', 'oneway:foot'}) do
     for _, highway in ipairs({'path', 'via_ferrata'}) do
         local row = check_road({highway=highway, [key]='value'}, {highway=highway})
         assert(row.tags[key] == 'value', key .. ' is lost')

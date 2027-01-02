@@ -57,6 +57,11 @@ func directOrAround(tags string) []sceneWay {
 }
 
 func importScenes() []scene {
+	mtbRoute := func(t *testing.T, tags1, _ uint64) {
+		if !graph.DecodeIsMtbRoute(tags1) {
+			t.Error("the way is not marked as a mountain bike route")
+		}
+	}
 	ring := []place{{400, 0}, {500, -60}, {600, 0}, {500, 60}, {400, 0}}
 	return []scene{
 		{
@@ -177,6 +182,8 @@ func importScenes() []scene {
 				{"trekking", east, west, direct, aside},
 			},
 		},
+		{name: "trail for mountain bikes", ways: directOrAround("highway=path,mtb=designated"), check: mtbRoute},
+		{name: "trail built for mountain bikes", ways: directOrAround("highway=path,mtb:scale:imba=2"), check: mtbRoute},
 	}
 }
 
