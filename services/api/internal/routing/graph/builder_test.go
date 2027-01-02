@@ -90,7 +90,7 @@ func TestBuildFromWaysPreservesBarriers(t *testing.T) {
 }
 
 func TestIsStrictOneway(t *testing.T) {
-	for _, highway := range []string{"motorway", "motorway_link", "trunk", "trunk_link", "steps", "via_ferrata"} {
+	for _, highway := range []string{"motorway", "motorway_link", "trunk", "trunk_link", "steps", "via_ferrata", "ferry"} {
 		if !isStrictOneway(highway) {
 			t.Errorf("one-way %s has an edge in the other direction", highway)
 		}

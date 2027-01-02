@@ -15820,7 +15820,7 @@
       "failedNoStep": "Fehlgeschlagen: {{reason}}"
     },
     "hints": {
-      "olderContent": "Dieses Gebiet wurde noch nicht mit der aktuellen Version importiert. Ein neuer Import übernimmt mehr Angaben für die Routenplanung, zum Beispiel Kreisverkehre, gesperrte Wege und Plätze.",
+      "olderContent": "Dieses Gebiet wurde noch nicht mit der aktuellen Version importiert. Ein neuer Import übernimmt mehr Angaben für die Routenplanung, zum Beispiel Kreisverkehre, gesperrte Wege, Plätze und Regeln für Fähren.",
       "olderRoutingData": "Die Routing-Daten dieses Gebiets wurden mit einer früheren Version gebaut. Ein Neubau liest mehr aus den Kartendaten, zum Beispiel Beläge, Brücken und Schwierigkeitsgrade von Trails. Er kann mehrere Stunden dauern und beginnt nicht von selbst.",
       "autoOff": "automatische Updates aus",
       "scheduleOff": "automatische Updates aus (Zeitplan ausgeschaltet)",

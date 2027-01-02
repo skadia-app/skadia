@@ -2,6 +2,7 @@ package osm
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -25,7 +26,8 @@ type sceneWay struct {
 	line []place
 }
 
-// trip is a route of a scene and the places it has to pass or to avoid.
+// trip is a route of a scene and the places it has to pass or to avoid. Without
+// any, there must be no route.
 type trip struct {
 	profile      string
 	from, to     place
@@ -54,6 +56,15 @@ func directOrAround(tags string) []sceneWay {
 	return []sceneWay{
 		{tags, []place{{300, 0}, direct, {700, 0}}},
 		{"highway=cycleway", []place{west, {300, 0}, {300, 60}, aside, {700, 60}, {700, 0}, east}},
+	}
+}
+
+// twoBanks is a map with a ferry that is the only link between west and east.
+func twoBanks(tags string) []sceneWay {
+	return []sceneWay{
+		{"route=ferry," + tags, []place{{300, 0}, direct, {700, 0}}},
+		{"highway=cycleway", []place{west, {300, 0}}},
+		{"highway=cycleway", []place{{700, 0}, east}},
 	}
 }
 
@@ -184,6 +195,49 @@ func importScenes() []scene {
 			},
 		},
 		{
+			name: "one-way ferry",
+			ways: twoBanks("oneway=yes"),
+			trips: []trip{
+				{"trekking", west, east, direct, aside},
+				{profile: "trekking", from: east, to: west},
+				{"hiking", west, east, direct, aside},
+				{profile: "hiking", from: east, to: west},
+			},
+		},
+		{
+			name: "one-way ferry against the line",
+			ways: twoBanks("oneway=-1,oneway:bicycle=no"),
+			trips: []trip{
+				{profile: "trekking", from: west, to: east},
+				{"trekking", east, west, direct, aside},
+				{profile: "hiking", from: west, to: east},
+			},
+		},
+		{
+			name: "ferry closed to vehicles",
+			ways: twoBanks("vehicle=no"),
+			trips: []trip{
+				{profile: "trekking", from: west, to: east},
+				{"hiking", west, east, direct, aside},
+				{"hiking", east, west, direct, aside},
+			},
+		},
+		{
+			name:  "ferry closed to vehicles but not to bikes",
+			ways:  twoBanks("vehicle=no,bicycle=yes"),
+			trips: []trip{{"trekking", east, west, direct, aside}},
+		},
+		{
+			name:  "ferry for bikes that are pushed aboard",
+			ways:  twoBanks("bicycle=dismount"),
+			trips: []trip{{"trekking", west, east, direct, aside}, {"hiking", west, east, direct, aside}},
+		},
+		{
+			name:  "motorway on a ferry",
+			ways:  twoBanks("highway=motorway"),
+			trips: []trip{{profile: "trekking", from: west, to: east}, {profile: "hiking", from: west, to: east}},
+		},
+		{
 			name: "square",
 			ways: []sceneWay{
 				{"highway=pedestrian,area=yes", []place{{400, 0}, {400, 100}, {600, 100}, {600, 0}, {400, 0}}},
@@ -310,6 +364,12 @@ func (tr trip) run(t *testing.T, router *routing.UnifiedRouter, scene int) {
 	req.FromLat, req.FromLon = tr.from.at(scene)
 	req.ToLat, req.ToLon = tr.to.at(scene)
 	result, err := router.Route(t.Context(), req, cfg)
+	if tr.over == (place{}) {
+		if !errors.Is(err, routing.ErrNoRoute) {
+			t.Errorf("%s from %v to %v: a route or another error: %v", tr.profile, tr.from, tr.to, err)
+		}
+		return
+	}
 	if err != nil {
 		t.Errorf("%s from %v to %v: %v", tr.profile, tr.from, tr.to, err)
 		return

@@ -111,10 +111,10 @@ func bboxWhereClause(bbox *[4]float64) string {
 // isStrictOneway reports the kinds of ways whose one-way direction counts for
 // everybody, so that they get no edge in the other direction. Everywhere else
 // walkers and released bikes may go against it: the edge exists, and the access
-// rule of the router decides who may use it.
+// rule of the router decides who may use it. A ship takes nobody the other way.
 func isStrictOneway(highway string) bool {
 	switch highway {
-	case "motorway", "motorway_link", "trunk", "trunk_link", "steps", "via_ferrata":
+	case "motorway", "motorway_link", "trunk", "trunk_link", "steps", "via_ferrata", "ferry":
 		return true
 	default:
 		return false

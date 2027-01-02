@@ -314,7 +314,7 @@ local tag_keys = {
 
 -- Kept for every way one can travel on. The routing tile build decides what
 -- these tags mean (wayDetails in routing/graph/osm_details.go).
-for _, keys in ipairs({tag_keys.way, tag_keys.via_ferrata}) do
+for _, keys in ipairs({tag_keys.way, tag_keys.via_ferrata, tag_keys.ferry}) do
     for _, key in ipairs({
         'motorroad', 'vehicle', 'mtb', 'mtb:scale:imba',
         'oneway:bicycle', 'oneway:mtb', 'oneway:foot',
@@ -369,6 +369,10 @@ local routable_highways = {
     trunk=true, trunk_link=true,
     motorway=true, motorway_link=true,
 }
+
+-- Roads for motor traffic only. A ferry that is part of one is none for walkers
+-- and bikes.
+local motor_roads = {motorway=true, motorway_link=true, trunk=true, trunk_link=true}
 
 -- Areas to walk across. They come in with their outline, so that the ways
 -- that end at a square stay connected.
@@ -891,20 +895,18 @@ function osm2pgsql.process_way(object)
     -- TODO: Viele Fährlinien in OSM sind als Relationen (type=route, route=ferry) modelliert
     -- und werden hier nicht erfasst. process_relation unterstützt aktuell keine Fähr-Relationen.
     if (import_all or import_ferries) then
-        if tags.route == 'ferry' then
-            tables.ways:insert({
+        local motor_road = tags.highway and (motor_roads[tags.highway] or tags.motorroad == 'yes')
+        if tags.route == 'ferry' and not motor_road then
+            tables.ways:insert(add_access({
                 osm_id   = object.id,
                 name     = tags.name,
                 ref      = tags.ref,
                 highway  = 'ferry',
                 operator = tags.operator,
-                access   = tags.access,
-                foot     = tags.foot,
-                bicycle  = tags.bicycle,
                 motor_vehicle = tags.motor_vehicle,
                 tags     = build_tags(tags, tag_keys.ferry),
                 geom     = object:as_linestring(),
-            })
+            }, tags))
         end
     end
 

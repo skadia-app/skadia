@@ -54,8 +54,8 @@ func (t traveller) useOf(tags1, tags2 uint64, mountainBike, unrideable bool) way
 	if graph.DecodeIsReverse(tags1) && graph.DecodeOneway(tags1) && graph.DecodeOnewayBicycle(tags1) {
 		return wayClosed
 	}
-	// Nobody pushes a bike over the water, so a ferry closed to bikes stays closed
-	// to them where walkers may board.
+	// The tag for bikes covers taking one aboard, so a ferry closed to bikes stays
+	// closed to them where walkers may board.
 	if highway == graph.HighwayFerry {
 		return riding
 	}
