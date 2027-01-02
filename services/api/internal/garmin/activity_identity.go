@@ -2,7 +2,6 @@ package garmin
 
 import (
 	"archive/zip"
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -11,12 +10,9 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/fitimport"
-	"github.com/skadia-app/skadia/services/api/internal/gpximport"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/skadia-app/skadia/services/api/internal/tcximport"
 )
 
 type activityFileRef struct {
@@ -89,28 +85,16 @@ func (r *activityArchiveReader) read(ref activityFileRef) ([]byte, error) {
 // A multisport original remains one file with multiple sessions.
 func parseGarminActivityFile(raw []byte, name string, probe *fitProbe) ([]*model.ActivityData, string, error) {
 	format := importutil.DetectFormat(raw, name)
-	var data *model.ActivityData
-	var err error
-	switch format {
-	case "fit":
-		if probe != nil {
-			if kind, err := probe.classify(raw); err == nil && kind != fitFileTypeActivity {
-				return nil, format, nil
-			}
-		}
-		sessions, err := fitimport.ParseMultiSessionFIT(raw, name)
-		return sessions, format, err
-	case "gpx":
-		data, err = gpximport.ParseGPX(bytes.NewReader(raw), name)
-	case "tcx":
-		data, err = tcximport.ParseTCX(bytes.NewReader(raw), name)
-	default:
+	if format == "" {
 		return nil, format, nil
 	}
-	if err != nil {
-		return nil, format, err
+	if format == "fit" && probe != nil {
+		if kind, err := probe.classify(raw); err == nil && kind != fitFileTypeActivity {
+			return nil, format, nil
+		}
 	}
-	return []*model.ActivityData{data}, format, nil
+	sessions, err := importutil.ParseImport(raw, name, format)
+	return sessions, format, err
 }
 
 func recordingHash(raw []byte) string { return fmt.Sprintf("%x", sha256.Sum256(raw)) }

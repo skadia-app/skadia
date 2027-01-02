@@ -9,6 +9,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 )
 
 const (
@@ -165,13 +166,13 @@ func TestRecordingImport_Deleted(t *testing.T) {
 func TestRecordingImport_Unreadable(t *testing.T) {
 	for name, content := range map[string]string{"a.fit": "no recording", "a.gpx": "<gpx></gpx>", "a.txt": "text"} {
 		_, _, err := RecordingImporter{ReadTime: time.Minute}.Import(t.Context(), "", Recording{Name: name, Data: []byte(content)})
-		if !errors.Is(err, ErrUnreadable) {
+		if !errors.Is(err, importutil.ErrUnreadable) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 	file := encodeSyntheticMultisportFIT(t, time.Date(2026, 6, 20, 8, 0, 0, 0, time.UTC))
 	for range 1000 {
-		if _, _, err := (RecordingImporter{}).read(t.Context(), Recording{Name: "a.fit", Data: file}); errors.Is(err, ErrReadingTooLong) {
+		if _, _, err := (RecordingImporter{}).read(t.Context(), Recording{Name: "a.fit", Data: file}); errors.Is(err, importutil.ErrReadingTooLong) {
 			return
 		}
 	}

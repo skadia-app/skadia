@@ -341,8 +341,8 @@ func reasonOf(err error) (database.GarminFaultOf, string) {
 		{garminapi.ErrTooLarge, database.GarminFileFault, database.GarminFailureTooLarge},
 		{garminapi.ErrDamagedArchive, database.GarminFileFault, database.GarminFailureUnreadable},
 		{garminapi.ErrSeveralRecordings, database.GarminFileFault, database.GarminFailureUnreadable},
-		{garmin.ErrUnreadable, database.GarminFileFault, database.GarminFailureUnreadable},
-		{garmin.ErrReadingTooLong, database.GarminHopelessFile, database.GarminFailureSlow},
+		{importutil.ErrUnreadable, database.GarminFileFault, database.GarminFailureUnreadable},
+		{importutil.ErrReadingTooLong, database.GarminHopelessFile, database.GarminFailureSlow},
 		{garminapi.ErrRejected, database.GarminServiceFault, database.GarminFailureDenied},
 		{garminapi.ErrForbidden, database.GarminServiceFault, database.GarminFailureDenied},
 	} {
