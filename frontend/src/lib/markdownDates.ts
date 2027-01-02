@@ -23,7 +23,7 @@ const WORD = String.raw`[\p{L}\p{N}_]`
 const JOINT = String.raw`[-./:@\\+#=&?%$]`
 const DAY = String.raw`\d{4}-\d{2}-\d{2}`
 const DATE = new RegExp(
-  String.raw`\[[^[\]]*\]|(?<!${WORD}\(?|${JOINT})${DAY}(?!${WORD}|[/\\([]|\s+\d{1,2}:\d{2}|[)\]]*${JOINT}+${WORD})`,
+  String.raw`[\[\]]|(?<!${WORD}\(?|${JOINT})${DAY}(?!${WORD}|[/\\([]|~|-\(|\s+\d{1,2}:\d{2}|[)\]]*${JOINT}+${WORD})`,
   'gu',
 )
 const ANY_DAY = new RegExp(DAY, 'g')
@@ -48,9 +48,20 @@ function formatBlock(block: MarkdownNode, locale: string) {
   }
   read(block)
 
-  const dates = new Set<number>()
-  for (const match of text.matchAll(DATE)) if (isCalendarDay(match[0])) dates.add(match.index)
-  if (dates.size === 0) return
+  const starts: number[] = []
+  const brackets: number[] = []
+  for (const match of text.matchAll(DATE)) {
+    // Remember the candidates before each opening bracket. A matching closing
+    // bracket discards those inside, including any nested brackets. An unmatched
+    // bracket leaves the candidates alone.
+    if (match[0] === '[') brackets.push(starts.length)
+    else if (match[0] === ']') {
+      const start = brackets.pop()
+      if (start !== undefined) starts.length = start
+    } else if (isCalendarDay(match[0])) starts.push(match.index)
+  }
+  if (starts.length === 0) return
+  const dates = new Set(starts)
   for (const { node, start } of parts) {
     node.value = node.value?.replace(ANY_DAY, (day, index: number) =>
       dates.has(start + index) ? fmtDateCompact(day, 'UTC', locale) : day,
