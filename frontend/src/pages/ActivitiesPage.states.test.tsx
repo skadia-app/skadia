@@ -1,12 +1,13 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ActivitiesResponse, Activity } from '@/api/types'
 import { i18n } from '@/i18n/i18n'
+import { failLater, settle, stubVisibleListEnd } from '@/test/intersectionObserver'
 
 const mocks = vi.hoisted(() => ({ apiClient: vi.fn(), apiFetch: vi.fn() }))
 
@@ -61,13 +62,6 @@ function renderPage(search = '') {
       </I18nextProvider>
     </QueryClientProvider>,
   )
-}
-
-// Effects run when act ends, so a single long wait would allow only one more round of a loop.
-async function settle() {
-  for (let round = 0; round < 8; round++) {
-    await act(() => new Promise<void>(resolve => setTimeout(resolve, 20)))
-  }
 }
 
 beforeEach(async () => {
@@ -136,25 +130,7 @@ describe('ActivitiesPage list states', () => {
   })
 
   it('loads a failed next page again only on request', async () => {
-    // As in a browser, a new observer reports right away that the end of the list is in view.
-    vi.stubGlobal(
-      'IntersectionObserver',
-      class {
-        private connected = true
-        constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
-        observe() {
-          setTimeout(() => this.connected && this.callback([{ isIntersecting: true }]))
-        }
-        disconnect() {
-          this.connected = false
-        }
-      },
-    )
-    // The answer takes a moment, so that the list is seen as loading before it fails.
-    const failLater = () =>
-      new Promise<never>((_, reject) => {
-        setTimeout(() => reject(new Error('boom')), 5)
-      })
+    stubVisibleListEnd()
     answer = params => (params.has('cursor') ? failLater() : Promise.resolve(page([ride], 'next')))
     renderPage()
     await screen.findByText('Synthetic ride one')

@@ -9,6 +9,7 @@ import {
   paramsToFilters,
   type ActivityFilterState,
 } from '@/components/ActivityFilters'
+import { useInfiniteScroll } from '@/hooks/useInfiniteScroll'
 import { useOpenCaseCount } from '@/lib/useOpenCaseCount'
 
 // A size of 0 enables infinite scrolling.
@@ -308,18 +309,7 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
   }, [pageData, pageIndex, cursor, cursors, isInfinite, isPlaceholderData])
 
   // Infinite list.
-  const {
-    data: infiniteData,
-    fetchNextPage,
-    hasNextPage,
-    isFetchingNextPage,
-    isPending: infinitePending,
-    isFetching: infiniteFetching,
-    isError: infiniteFailed,
-    isFetchNextPageError,
-    isPlaceholderData: infinitePlaceholder,
-    refetch: refetchInfinite,
-  } = useInfiniteQuery({
+  const infiniteQuery = useInfiniteQuery({
     queryKey: ['activities-infinite', infiniteKey, effectiveSortBy, effectiveSortDir, filterKey],
     queryFn: ({ pageParam }) =>
       fetchActivities(pageParam as string | undefined, 20, effectiveSortBy, effectiveSortDir, apiFilters),
@@ -328,29 +318,23 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
     enabled: isInfinite,
     placeholderData: keepPreviousData,
   })
+  const {
+    data: infiniteData,
+    hasNextPage,
+    isFetchingNextPage,
+    isPending: infinitePending,
+    isFetching: infiniteFetching,
+    isError: infiniteFailed,
+    isPlaceholderData: infinitePlaceholder,
+  } = infiniteQuery
+  const { sentinelRef, retryLoad: retryInfinite } = useInfiniteScroll(infiniteQuery, {
+    enabled: isInfinite,
+    rootMargin: '200px',
+  })
 
   useEffect(() => {
     if (infiniteData?.pages[0]?.total != null) setTotal(infiniteData.pages[0].total)
   }, [infiniteData])
-
-  // Infinite-scroll sentinel
-  const sentinelRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    // A new observer reports a visible end of the list at once. After a failure
-    // that would ask again without end, so only the retry button goes on.
-    if (!isInfinite || infiniteFailed || !sentinelRef.current) return
-    const el = sentinelRef.current
-    const observer = new IntersectionObserver(
-      entries => {
-        if (entries[0]?.isIntersecting && hasNextPage && !isFetchingNextPage) {
-          void fetchNextPage()
-        }
-      },
-      { rootMargin: '200px' },
-    )
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [isInfinite, infiniteFailed, hasNextPage, isFetchingNextPage, fetchNextPage])
 
   // Pagination navigation.
   function goToPage(idx: number) {
@@ -519,9 +503,8 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
   }
 
   function retryLoad() {
-    if (!isInfinite) void refetchPage()
-    else if (isFetchNextPageError) void fetchNextPage()
-    else void refetchInfinite()
+    if (isInfinite) retryInfinite()
+    else void refetchPage()
   }
 
   function resetListFilters() {
