@@ -61,6 +61,15 @@ describe('mapRequestTransform', () => {
     expect(isAuthenticatedTilePath(url)).toBe(true)
   })
 
+  it.each(['/api/v1/geo-notices/tiles/7/67/44?state=abc', '/api/v1/geo-notices/avalanche/tiles/7/67/44?state=abc'])(
+    'signs in for tiles with notices: %s',
+    url => {
+      setGeodataVersion(42)
+      expect(mapRequestTransform(url)).toEqual({ url, headers: { Authorization: 'Bearer test-token' } })
+      expect(isAuthenticatedTilePath(url)).toBe(true)
+    },
+  )
+
   it('signs in for the tiles with what others see and leaves their address alone', () => {
     setGeodataVersion(42)
     const url = `${window.location.origin}/api/v1/shared-map/tiles/8/135/91?sport_type=hiking`
@@ -70,6 +79,7 @@ describe('mapRequestTransform', () => {
   })
 
   it.each([
+    'https://tiles.example.invalid/api/v1/geo-notices/avalanche/tiles/7/67/44',
     'https://tiles.example.invalid/api/v1/shared-map/tiles/8/135/91',
     'https://tiles.example.invalid/api/v1/coverage/tiles/noise/10/535/362.png',
     'https://tiles.example.invalid/api/v1/map-layers/7/tiles/3/4/2',

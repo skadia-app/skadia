@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import type { Map as MapLibreMap, MapMouseEvent } from '@/lib/maplibre'
+import { AVALANCHE_AREAS } from '@/lib/avalancheReports'
 import { CLOSURE_LINE_LAYERS, CLOSURE_SYMBOL_LAYERS } from '@/lib/trailClosures'
-import { closuresAt, hitClosureSymbol, hitMapObject, leaveClosureOrSegment } from './mapHitTest'
+import {
+  avalancheRegionAt,
+  closuresAt,
+  hitClosureSymbol,
+  hitMapObject,
+  hitOtherThanRegion,
+  leaveClosureOrSegment,
+} from './mapHitTest'
 
 const [, LINE] = CLOSURE_LINE_LAYERS
 const [ALONG, SYMBOL] = CLOSURE_SYMBOL_LAYERS
@@ -82,4 +90,33 @@ describe('the pointer of the mouse', () => {
     expect(pointerAfter('trail-closures:areas', 0)).toBe('')
     expect(pointerAfter(LINE, 0, 'mouseout')).toBe('')
   })
+})
+
+it.each([
+  ['a closed trail', { [LINE]: [1] }, true],
+  ['a segment', { 'segments-overlay-lines': [1] }, true],
+  ['an own marker', { 'custom-markers-circles': [1] }, true],
+  ['the inside of a closed area', { 'trail-closures:areas': [1] }, false],
+  ['nothing', {}, false],
+])('leaves a click to %s before a region with an avalanche report', (_, features, other) => {
+  expect(hitOtherThanRegion(mapWith({ ...features, [AVALANCHE_AREAS]: [1] }), point, true)).toBe(other)
+})
+
+it('leaves a click to an activity only while activities open', () => {
+  const map = {
+    getLayer: (id: string) => id === 'heatmap-lines' || undefined,
+    queryRenderedFeatures: () => [{ properties: { activity_id: 'a' } }],
+  } as unknown as MapLibreMap
+  expect(hitOtherThanRegion(map, point, true)).toBe(true)
+  expect(hitOtherThanRegion(map, point, false)).toBe(false)
+})
+
+it('finds the first of two regions at a border, and none beside them', () => {
+  const map = (regions: string[]) =>
+    ({
+      getLayer: () => ({}),
+      queryRenderedFeatures: () => regions.map(region => ({ properties: { region } })),
+    }) as unknown as MapLibreMap
+  expect(avalancheRegionAt(map(['XX-01', 'XX-02']), point)).toBe('XX-01')
+  expect(avalancheRegionAt(map([]), point)).toBeNull()
 })

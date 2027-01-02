@@ -58,8 +58,10 @@ import { useCustomMapMarkers } from './map/useCustomMapMarkers'
 import { usePhotoMarkers, PhotoLightbox } from './map/MapPhotos'
 import { useLocationTags } from './map/useLocationTags'
 import { useTrackInspector } from './map/useTrackInspector'
+import { AvalancheReportCard } from './map/AvalancheReportCard'
 import { RouteClosureStrip } from './map/RouteClosureStrip'
 import { TrailClosureCard } from './map/TrailClosureCard'
+import { useAvalancheReports } from './map/useAvalancheReports'
 import { useTrailClosures } from './map/useTrailClosures'
 import { useSegmentLayer } from './map/useSegmentLayer'
 import { useGeographicOverlays } from './map/useGeographicOverlays'
@@ -289,6 +291,15 @@ function LoadedMapPage() {
     applyOrderRef,
     clickable: !cover && mapFree && !location.selection,
   })
+  const avalanches = useAvalancheReports({
+    mapRef,
+    styleVersion,
+    overlayState,
+    applyOrderRef,
+    clickable: !cover && mapFree && !location.selection,
+    tracks: viewMode === 'tracks',
+    cardOpen: Boolean(closures.selection || inspector || tags.selectedLocationTag || selectedPhoto),
+  })
   useSegmentLayer(mapRef, styleVersion, showSegments, !paused)
   useGeographicOverlays({ mapRef, styleVersion, catalog, currentUserId, overlayState, registerIds })
   useRestoreLayerOrder(mapRef, styleVersion, applyOrder)
@@ -385,6 +396,7 @@ function LoadedMapPage() {
       location.setSearchPoint(null)
       inspector?.onClose()
       closures.close()
+      avalanches.close()
     }
   }
   const filterPanel = (
@@ -696,6 +708,16 @@ function LoadedMapPage() {
                 selection={closureCard.selection}
                 containerRef={mapRelativeRef}
                 onClose={closureCard.close}
+              />
+            )}
+            {avalanches.selection && (
+              <AvalancheReportCard
+                key={avalanches.selection.region}
+                selection={avalanches.selection}
+                tileState={avalanches.tileState}
+                now={avalanches.now}
+                containerRef={mapRelativeRef}
+                onClose={avalanches.close}
               />
             )}
             {inspector && (

@@ -1100,6 +1100,7 @@
       },
       "system": {
         "trailClosures": "Trail closures",
+        "avalancheReports": "Avalanche danger",
         "summits": "Summits and passes",
         "waters": "Water",
         "forests": "Forests",
@@ -1419,6 +1420,88 @@
         "motor_vehicles": "Motor vehicles",
         "other": "Other activities"
       }
+    },
+    "avalanche": {
+      "card": "Avalanche report",
+      "areas": {
+        "AT-07": "Tyrol",
+        "IT-32-BZ": "South Tyrol",
+        "IT-32-TN": "Trentino",
+        "AT-02": "Carinthia",
+        "DE-BY": "Bavaria",
+        "CH": "Switzerland"
+      },
+      "levels": {
+        "1": "low",
+        "2": "moderate",
+        "3": "considerable",
+        "4": "high",
+        "5": "very high"
+      },
+      "level": "Avalanche danger: {{name}}",
+      "lastLevel": "Last level {{level}}, {{name}}",
+      "noLevel": {
+        "no_report": "There is no report for this region.",
+        "not_rated": "The warning service gives no danger level.",
+        "no_snow": "No snow, so there is no danger level.",
+        "unreadable": "Skadia cannot read the danger level. Check the official report.",
+        "old_regions": "Skadia does not know the current borders of the regions. Check the official report; updating Skadia helps."
+      },
+      "above": "above {{height}}",
+      "below": "below {{height}}",
+      "between": "{{from}} to {{to}}",
+      "aboveTreeline": "above the treeline",
+      "belowTreeline": "below the treeline",
+      "unclear": "altitude or time of day unreadable",
+      "times": {
+        "earlier": "at first",
+        "later": "later in the day"
+      },
+      "aspects": {
+        "N": "N",
+        "NE": "NE",
+        "E": "E",
+        "SE": "SE",
+        "S": "S",
+        "SW": "SW",
+        "W": "W",
+        "NW": "NW"
+      },
+      "problemsTitle": "Problems",
+      "problems": {
+        "new_snow": "New snow",
+        "wind_slab": "Wind slab",
+        "persistent_weak_layers": "Persistent weak layer",
+        "wet_snow": "Wet snow",
+        "gliding_snow": "Gliding snow",
+        "cornices": "Cornices",
+        "no_distinct_avalanche_problem": "No distinct avalanche problem",
+        "favourable_situation": "Favourable situation",
+        "other": "Other problem"
+      },
+      "over": "This report has ended: {{date}}. Skadia has no newer one yet. Check the official report.",
+      "overWithoutReport": "Until {{date}} the service had no report for this region. Skadia has no newer issue yet. Check the official report.",
+      "valid": "Valid",
+      "published": "Published",
+      "ratings": "Levels",
+      "openReport": "Current official report",
+      "shortened": "Shortened and edited by Skadia. The official report is authoritative.",
+      "asOf": "Last fetched: {{date}}",
+      "stale": "An update may be missing, last fetched: {{date}}",
+      "gone": "There is no stored report for this region any more.",
+      "loadFailed": "The avalanche report cannot be loaded.",
+      "neverLoaded": "{{names}}: no reports fetched yet",
+      "noReport": "{{name}}: no report in Skadia at the moment",
+      "lastReport": "{{name}}: no valid report in Skadia at the moment, the last one was valid until {{date}}",
+      "unknownRegions_one": "{{name}}: {{count}} region is missing because Skadia does not know its borders",
+      "unknownRegions_other": "{{name}}: {{count}} regions are missing because Skadia does not know their borders",
+      "gap": "Level missing: report over or unreadable",
+      "noLevelArea": "The service gives no level",
+      "highest": "Highest level stated in the report. An increase during the day may only be in the text.",
+      "click": "Click a region to see its report.",
+      "noGuarantee": "No colour does not mean that there is no danger. Avalanches are possible at level 1 as well.",
+      "covered": "Reports for {{names}}.",
+      "feedback": "Report an observation: {{name}}"
     }
   },
   "account": {

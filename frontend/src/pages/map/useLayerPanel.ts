@@ -30,6 +30,7 @@ import { useUncoveredOverlays } from './useUncoveredOverlays'
 const latestRadar = async (signal: AbortSignal) => (await radarTimes(signal, true))[0]
 
 const defaultOverlayState: MapOverlayState = {
+  showAvalancheReports: false,
   showTrailClosures: false,
   showClimbingClosures: false,
   showSummits: false,

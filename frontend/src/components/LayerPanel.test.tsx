@@ -23,6 +23,7 @@ vi.mock('@/hooks/useSystemLayerVisibility', () => ({
 }))
 
 const overlayState: MapOverlayState = {
+  showAvalancheReports: false,
   showTrailClosures: false,
   showClimbingClosures: false,
   showSummits: false,

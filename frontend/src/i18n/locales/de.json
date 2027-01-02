@@ -1100,6 +1100,7 @@
       },
       "system": {
         "trailClosures": "Wegsperrungen",
+        "avalancheReports": "Lawinenlage",
         "summits": "Gipfel und Pässe",
         "waters": "Gewässer",
         "forests": "Wälder",
@@ -1419,6 +1420,88 @@
         "motor_vehicles": "Motorfahrzeuge",
         "other": "Andere Aktivitäten"
       }
+    },
+    "avalanche": {
+      "card": "Lawinenbericht",
+      "areas": {
+        "AT-07": "Tirol",
+        "IT-32-BZ": "Südtirol",
+        "IT-32-TN": "Trentino",
+        "AT-02": "Kärnten",
+        "DE-BY": "Bayern",
+        "CH": "Schweiz"
+      },
+      "levels": {
+        "1": "gering",
+        "2": "mäßig",
+        "3": "erheblich",
+        "4": "groß",
+        "5": "sehr groß"
+      },
+      "level": "Lawinengefahr: {{name}}",
+      "lastLevel": "Zuletzt Stufe {{level}}, {{name}}",
+      "noLevel": {
+        "no_report": "Für dieses Gebiet gibt es keinen Bericht.",
+        "not_rated": "Der Warndienst gibt keine Gefahrenstufe an.",
+        "no_snow": "Kein Schnee, daher keine Gefahrenstufe.",
+        "unreadable": "Skadia kann die Gefahrenstufe nicht lesen. Sieh im amtlichen Bericht nach.",
+        "old_regions": "Skadia kennt die aktuellen Gebietsgrenzen nicht. Sieh im amtlichen Bericht nach; ein Update von Skadia hilft."
+      },
+      "above": "oberhalb {{height}}",
+      "below": "unterhalb {{height}}",
+      "between": "{{from}} bis {{to}}",
+      "aboveTreeline": "oberhalb der Waldgrenze",
+      "belowTreeline": "unterhalb der Waldgrenze",
+      "unclear": "Höhe oder Tageszeit nicht lesbar",
+      "times": {
+        "earlier": "zuerst",
+        "later": "später am Tag"
+      },
+      "aspects": {
+        "N": "N",
+        "NE": "NO",
+        "E": "O",
+        "SE": "SO",
+        "S": "S",
+        "SW": "SW",
+        "W": "W",
+        "NW": "NW"
+      },
+      "problemsTitle": "Probleme",
+      "problems": {
+        "new_snow": "Neuschnee",
+        "wind_slab": "Triebschnee",
+        "persistent_weak_layers": "Altschnee",
+        "wet_snow": "Nassschnee",
+        "gliding_snow": "Gleitschnee",
+        "cornices": "Wechten",
+        "no_distinct_avalanche_problem": "Kein ausgeprägtes Lawinenproblem",
+        "favourable_situation": "Günstige Situation",
+        "other": "Sonstiges Problem"
+      },
+      "over": "Dieser Bericht ist abgelaufen: {{date}}. Skadia hat noch keinen neueren. Sieh im amtlichen Bericht nach.",
+      "overWithoutReport": "Bis {{date}} hatte der Dienst für dieses Gebiet keinen Bericht. Skadia hat noch keine neuere Ausgabe. Sieh im amtlichen Bericht nach.",
+      "valid": "Gültig",
+      "published": "Veröffentlicht",
+      "ratings": "Stufen",
+      "openReport": "Aktueller amtlicher Bericht",
+      "shortened": "Gekürzt und von Skadia aufbereitet. Maßgeblich ist der amtliche Bericht.",
+      "asOf": "Zuletzt abgerufen: {{date}}",
+      "stale": "Eine Aktualisierung kann fehlen, zuletzt abgerufen: {{date}}",
+      "gone": "Für dieses Gebiet ist kein Bericht mehr gespeichert.",
+      "loadFailed": "Der Lawinenbericht lässt sich nicht laden.",
+      "neverLoaded": "{{names}}: noch keine Berichte abgerufen",
+      "noReport": "{{name}}: derzeit kein Bericht in Skadia",
+      "lastReport": "{{name}}: derzeit kein gültiger Bericht in Skadia, der letzte galt bis {{date}}",
+      "unknownRegions_one": "{{name}}: {{count}} Gebiet fehlt, weil Skadia seine Grenzen nicht kennt",
+      "unknownRegions_other": "{{name}}: {{count}} Gebiete fehlen, weil Skadia ihre Grenzen nicht kennt",
+      "gap": "Stufe fehlt: Bericht abgelaufen oder nicht lesbar",
+      "noLevelArea": "Der Dienst gibt keine Stufe an",
+      "highest": "Höchste im Bericht angegebene Stufe. Ein Anstieg im Tagesverlauf kann nur im Text stehen.",
+      "click": "Ein Klick auf ein Gebiet zeigt den Bericht.",
+      "noGuarantee": "Keine Farbe heißt nicht, dass keine Gefahr besteht. Auch bei Stufe 1 sind Lawinen möglich.",
+      "covered": "Berichte für {{names}}.",
+      "feedback": "Beobachtung melden: {{name}}"
     }
   },
   "account": {

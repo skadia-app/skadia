@@ -1100,6 +1100,7 @@
       },
       "system": {
         "trailClosures": "Cierres de caminos",
+        "avalancheReports": "Peligro de aludes",
         "summits": "Cumbres y pasos",
         "waters": "Aguas",
         "forests": "Bosques",
@@ -1419,6 +1420,88 @@
         "motor_vehicles": "Vehículos de motor",
         "other": "Otras actividades"
       }
+    },
+    "avalanche": {
+      "card": "Boletín de aludes",
+      "areas": {
+        "AT-07": "Tirol",
+        "IT-32-BZ": "Tirol del Sur",
+        "IT-32-TN": "Trentino",
+        "AT-02": "Carintia",
+        "DE-BY": "Baviera",
+        "CH": "Suiza"
+      },
+      "levels": {
+        "1": "débil",
+        "2": "limitado",
+        "3": "notable",
+        "4": "fuerte",
+        "5": "muy fuerte"
+      },
+      "level": "Peligro de aludes: {{name}}",
+      "lastLevel": "Último nivel {{level}}, {{name}}",
+      "noLevel": {
+        "no_report": "No hay boletín para esta zona.",
+        "not_rated": "El servicio de aludes no indica un nivel de peligro.",
+        "no_snow": "No hay nieve, por eso no hay nivel de peligro.",
+        "unreadable": "Skadia no puede leer el nivel de peligro. Consulta el boletín oficial.",
+        "old_regions": "Skadia no conoce los límites actuales de las zonas. Consulta el boletín oficial; actualizar Skadia ayuda."
+      },
+      "above": "por encima de {{height}}",
+      "below": "por debajo de {{height}}",
+      "between": "de {{from}} a {{to}}",
+      "aboveTreeline": "por encima del límite del bosque",
+      "belowTreeline": "por debajo del límite del bosque",
+      "unclear": "altitud u hora del día ilegibles",
+      "times": {
+        "earlier": "al principio",
+        "later": "más tarde en el día"
+      },
+      "aspects": {
+        "N": "N",
+        "NE": "NE",
+        "E": "E",
+        "SE": "SE",
+        "S": "S",
+        "SW": "SO",
+        "W": "O",
+        "NW": "NO"
+      },
+      "problemsTitle": "Problemas",
+      "problems": {
+        "new_snow": "Nieve reciente",
+        "wind_slab": "Nieve venteada",
+        "persistent_weak_layers": "Capas débiles persistentes",
+        "wet_snow": "Nieve húmeda",
+        "gliding_snow": "Deslizamiento basal",
+        "cornices": "Cornisas",
+        "no_distinct_avalanche_problem": "Sin problema de aludes concreto",
+        "favourable_situation": "Situación favorable",
+        "other": "Otro problema"
+      },
+      "over": "Este boletín ha caducado: {{date}}. Skadia aún no tiene uno más reciente. Consulta el boletín oficial.",
+      "overWithoutReport": "Hasta el {{date}} el servicio no tenía boletín para esta zona. Skadia aún no tiene una edición más reciente. Consulta el boletín oficial.",
+      "valid": "Válido",
+      "published": "Publicado",
+      "ratings": "Niveles",
+      "openReport": "Boletín oficial actual",
+      "shortened": "Abreviado y editado por Skadia. El boletín oficial es el que vale.",
+      "asOf": "Última consulta: {{date}}",
+      "stale": "Puede faltar una actualización, última consulta: {{date}}",
+      "gone": "Ya no hay ningún boletín guardado para esta zona.",
+      "loadFailed": "No se puede cargar el boletín de aludes.",
+      "neverLoaded": "{{names}}: aún no se ha obtenido ningún boletín",
+      "noReport": "{{name}}: no hay boletín en Skadia en este momento",
+      "lastReport": "{{name}}: no hay boletín válido en Skadia en este momento, el último era válido hasta el {{date}}",
+      "unknownRegions_one": "{{name}}: falta {{count}} zona porque Skadia no conoce sus límites",
+      "unknownRegions_other": "{{name}}: faltan {{count}} zonas porque Skadia no conoce sus límites",
+      "gap": "Falta el nivel: boletín caducado o ilegible",
+      "noLevelArea": "El servicio no indica un nivel",
+      "highest": "Nivel más alto indicado en el boletín. Una subida durante el día puede estar solo en el texto.",
+      "click": "Haz clic en una zona para ver su boletín.",
+      "noGuarantee": "Que no haya color no significa que no haya peligro. También con el nivel 1 son posibles los aludes.",
+      "covered": "Boletines de: {{names}}.",
+      "feedback": "Comunicar una observación: {{name}}"
     }
   },
   "account": {

@@ -20,6 +20,7 @@ export interface MapFilterState {
 }
 
 export interface MapOverlayState {
+  showAvalancheReports: boolean
   showTrailClosures: boolean
   showClimbingClosures: boolean
   showSummits: boolean
