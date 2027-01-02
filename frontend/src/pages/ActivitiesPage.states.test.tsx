@@ -53,7 +53,7 @@ const listRequests = () =>
 
 function renderPage(search = '') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
+  render(
     <QueryClientProvider client={qc}>
       <I18nextProvider i18n={i18n}>
         <MemoryRouter initialEntries={[`/activities${search}`]}>
@@ -62,7 +62,17 @@ function renderPage(search = '') {
       </I18nextProvider>
     </QueryClientProvider>,
   )
+  return qc
 }
+
+/** Three pages with one ride each. */
+const titles = ['Synthetic ride one', 'Synthetic ride two', 'Synthetic ride three']
+const threePages = (params: URLSearchParams) => {
+  const index = Number(params.get('cursor') ?? 0)
+  const next = index < 2 ? String(index + 1) : null
+  return answerLater({ ...page([{ ...ride, id: `act-${index}`, title: titles[index] }], next), total: 60 })
+}
+const pageInput = () => screen.getByRole('spinbutton')
 
 beforeEach(async () => {
   await i18n.changeLanguage('de')
@@ -170,5 +180,53 @@ describe('ActivitiesPage list states', () => {
     expect(listRequests().at(-1)?.get('search')).toBe('two')
     expect(screen.queryByText(/Aktivitäten geladen/)).not.toBeInTheDocument()
     expect(screen.queryByText(i18n.t('activities.page.total', { total: '1' }))).not.toBeInTheDocument()
+  })
+
+  it('reports a failed jump to a page and repeats it on request', async () => {
+    answer = params => (params.get('cursor') === '1' ? failLater() : threePages(params))
+    renderPage()
+    await screen.findByText(titles[0])
+    fireEvent.change(pageInput(), { target: { value: '3' } })
+    fireEvent.keyDown(pageInput(), { key: 'Enter' })
+    await settle()
+    expect(screen.getByRole('alert')).toHaveTextContent(i18n.t('activities.pagination.jumpFailed', { page: 3 }))
+    expect(screen.getByText(titles[0])).toBeInTheDocument()
+    expect(pageInput()).toHaveValue(1)
+
+    answer = threePages
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('common.retry') }))
+    expect(await screen.findByText(titles[2])).toBeInTheDocument()
+    expect(pageInput()).toHaveValue(3)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('reports a failed background refresh of a page and keeps its rows', async () => {
+    const qc = renderPage()
+    await screen.findByText(titles[0])
+    answer = failLater
+    await act(() => qc.invalidateQueries({ queryKey: ['activities'] }))
+    await settle()
+    expect(screen.getByText(titles[0])).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(i18n.t('activities.page.loadFailed'))
+
+    answer = threePages
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('common.retry') }))
+    await settle()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('reports a page from the address once when the list fails as well', async () => {
+    answer = failLater
+    renderPage('?page=3')
+    await settle()
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(screen.getByRole('alert')).toHaveTextContent(i18n.t('activities.page.loadFailed'))
+
+    answer = threePages
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('common.retry') }))
+    expect(await screen.findByText(titles[0])).toBeInTheDocument()
+    await settle()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(pageInput()).toHaveValue(1)
   })
 })

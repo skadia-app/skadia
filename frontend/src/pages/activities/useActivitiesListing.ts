@@ -136,6 +136,8 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
   const [total, setTotal] = useState<number | null>(null)
   const [isJumping, setIsJumping] = useState(false)
   const isJumpingRef = useRef(false)
+  /** The page a jump could not reach, until another page or list is shown or the list itself fails. */
+  const [failedJump, setFailedJump] = useState<number | null>(null)
   const [jumpDate, setJumpDate] = useState('')
   const [infiniteKey, setInfiniteKey] = useState(0)
   const [infiniteInitialCursor, setInfiniteInitialCursor] = useState<string | undefined>(undefined)
@@ -337,6 +339,8 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
     if (!infinitePlaceholder && infiniteData?.pages[0]?.total != null) setTotal(infiniteData.pages[0].total)
   }, [infiniteData, infinitePlaceholder])
 
+  useEffect(() => setFailedJump(null), [context, pageIndex, pageFailed])
+
   // Pagination navigation.
   function goToPage(idx: number) {
     if (idx < 0) return
@@ -394,6 +398,7 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
     if (isJumpingRef.current) return
     isJumpingRef.current = true
     setIsJumping(true)
+    setFailedJump(null)
     const jumpContext = jumpContextRef.current
     const cursorRevision = cursorRevisionRef.current
     let localCursors = [...cursors]
@@ -420,6 +425,10 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
       setPageIndex(targetIdx)
       setPageInput(String(targetIdx + 1))
       clearSelection()
+    } catch (_) {
+      if (jumpContextRef.current !== jumpContext) return
+      setPageInput(String(pageIndex + 1))
+      setFailedJump(targetIdx)
     } finally {
       isJumpingRef.current = false
       setIsJumping(false)
@@ -549,6 +558,8 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
     pageInput,
     setPageInput,
     isJumping,
+    failedJumpPage: failedJump === null ? null : failedJump + 1,
+    retryJump: () => failedJump !== null && void jumpToPage(failedJump),
     goToPage,
     submitPageInput,
     jumpDate,

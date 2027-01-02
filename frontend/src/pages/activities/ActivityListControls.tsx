@@ -250,6 +250,12 @@ export function ActivityListSentinel({ listing }: ActivityListSentinelProps) {
 interface ActivityListPaginationProps {
   listing: Pick<
     Listing,
+    | 'activities'
+    | 'isFetching'
+    | 'loadFailed'
+    | 'retryLoad'
+    | 'failedJumpPage'
+    | 'retryJump'
     | 'goToPage'
     | 'pageIndex'
     | 'isJumping'
@@ -265,6 +271,12 @@ interface ActivityListPaginationProps {
 export function ActivityListPagination({ listing }: ActivityListPaginationProps) {
   const { t } = useTranslation()
   const {
+    activities,
+    isFetching,
+    loadFailed,
+    retryLoad,
+    failedJumpPage,
+    retryJump,
     goToPage,
     pageIndex,
     isJumping,
@@ -276,57 +288,70 @@ export function ActivityListPagination({ listing }: ActivityListPaginationProps)
     nextPageDisabled,
   } = listing
   return (
-    <div className="flex items-center justify-between mt-4 gap-4">
-      <button
-        onClick={() => goToPage(pageIndex - 1)}
-        disabled={isJumping || pageIndex === 0}
-        className="px-4 py-2 text-sm rounded-lg border border-neutral-200 dark:border-neutral-700
+    <>
+      {loadFailed && !isFetching && activities.length > 0 && (
+        <LoadFailed onRetry={retryLoad} text={t('activities.page.loadFailed')} className="mt-4 justify-center" />
+      )}
+      {/* Without rows the table already says what is wrong. */}
+      {failedJumpPage !== null && !loadFailed && activities.length > 0 && (
+        <LoadFailed
+          onRetry={retryJump}
+          text={t('activities.pagination.jumpFailed', { page: failedJumpPage })}
+          className="mt-4 justify-center"
+        />
+      )}
+      <div className="flex items-center justify-between mt-4 gap-4">
+        <button
+          onClick={() => goToPage(pageIndex - 1)}
+          disabled={isJumping || pageIndex === 0}
+          className="px-4 py-2 text-sm rounded-lg border border-neutral-200 dark:border-neutral-700
                        text-neutral-600 dark:text-neutral-300
                        hover:bg-neutral-50 dark:hover:bg-neutral-800
                        disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors"
-      >
-        ← {t('activities.pagination.previous')}
-      </button>
+        >
+          ← {t('activities.pagination.previous')}
+        </button>
 
-      <div className="flex items-center gap-1.5 text-sm text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
-        <span>{t('activities.pagination.page')}</span>
-        <input
-          type="number"
-          min={1}
-          max={maxNavigablePage}
-          value={pageInput}
-          disabled={isJumping}
-          onChange={e => setPageInput(e.target.value)}
-          onBlur={e => submitPageInput(e.target.value)}
-          onKeyDown={e => {
-            if (e.key === 'Enter') submitPageInput(pageInput)
-          }}
-          className="w-12 text-center border border-neutral-200 dark:border-neutral-700
+        <div className="flex items-center gap-1.5 text-sm text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
+          <span>{t('activities.pagination.page')}</span>
+          <input
+            type="number"
+            min={1}
+            max={maxNavigablePage}
+            value={pageInput}
+            disabled={isJumping}
+            onChange={e => setPageInput(e.target.value)}
+            onBlur={e => submitPageInput(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === 'Enter') submitPageInput(pageInput)
+            }}
+            className="w-12 text-center border border-neutral-200 dark:border-neutral-700
                          rounded px-1 py-0.5 text-sm
                          bg-white dark:bg-neutral-900
                          text-neutral-800 dark:text-neutral-200
                          focus:outline-none focus:ring-1 focus:ring-neutral-400
                          disabled:opacity-40 disabled:cursor-not-allowed"
-        />
-        {totalPages != null && (
-          <span className="text-neutral-400 dark:text-neutral-600">
-            {t('activities.pagination.of', { total: totalPages })}
-          </span>
-        )}
-      </div>
+          />
+          {totalPages != null && (
+            <span className="text-neutral-400 dark:text-neutral-600">
+              {t('activities.pagination.of', { total: totalPages })}
+            </span>
+          )}
+        </div>
 
-      {isJumping && <span className="text-xs text-neutral-400 px-2">{t('common.loading')}</span>}
+        {isJumping && <span className="text-xs text-neutral-400 px-2">{t('common.loading')}</span>}
 
-      <button
-        onClick={() => goToPage(pageIndex + 1)}
-        disabled={nextPageDisabled}
-        className="px-4 py-2 text-sm rounded-lg border border-neutral-200 dark:border-neutral-700
+        <button
+          onClick={() => goToPage(pageIndex + 1)}
+          disabled={nextPageDisabled}
+          className="px-4 py-2 text-sm rounded-lg border border-neutral-200 dark:border-neutral-700
                        text-neutral-600 dark:text-neutral-300
                        hover:bg-neutral-50 dark:hover:bg-neutral-800
                        disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors"
-      >
-        {t('activities.pagination.next')} →
-      </button>
-    </div>
+        >
+          {t('activities.pagination.next')} →
+        </button>
+      </div>
+    </>
   )
 }
