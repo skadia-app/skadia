@@ -359,6 +359,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Routes from Skadia's own router know the surface of ways that the map data only calls paved or unpaved, gives in detail (such as concrete plates) or as a list. Of a list, the worst surface counts. Before, such ways had no known surface, so a road bike could be sent over loose ground. Takes effect for activities evaluated from now on, and for routes when the routing data of an area is built again.
 - Mountain bike and trekking routes now favor quieter roads when traffic data is available. Saved traffic settings still apply.
 - Road bike routes favor quiet paved roads and can use paved paths and shared footways open to bikes. When the surface is unknown, the planner favors cycleways and grade 1 tracks over other paths and tracks. It avoids rough tracks and never charges more for riding on gravel than for pushing on the same way. You can adjust path, footway and bridleway costs in the profile editor. The new S0 and T1 limits can mean a long detour around technical trails. Saved settings still apply.
 - Bike routes avoid footways, pedestrian areas and bridleways without bicycle access. Where walking is allowed, short connections can still involve pushing the bike. Mountain bikes can use trails with a mountain bike grade unless access is restricted.

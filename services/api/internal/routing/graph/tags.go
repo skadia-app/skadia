@@ -212,7 +212,7 @@ var routeNetworkEnum = map[string]uint8{
 func EncodeOSMTags(t *RawTags) uint64 {
 	var v uint64
 	v |= uint64(highwayEnum[t.Highway])
-	v |= uint64(surfaceEnum[t.Surface]) << 5
+	v |= uint64(ParseSurface(t.Surface)) << 5
 	v |= uint64(tracktypeEnum[t.Tracktype]) << 11
 	v |= uint64(sacScaleEnum[t.SacScale]) << 14
 	v |= uint64(mtbScaleEnum[t.MtbScale]) << 17
