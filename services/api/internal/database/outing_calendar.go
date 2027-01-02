@@ -1,9 +1,11 @@
 package database
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -116,6 +118,18 @@ func (c OutingCalendar) Apply(filter OutingFilter) OutingFilter {
 		filter.zoneReplacements = filter.Arg(c.replacements)
 	}
 	return filter
+}
+
+// outingDay is outing_day outside the database: the local date on which an outing
+// with this recorded zone began, or that of UTC without a valid zone.
+func outingDay(startedAt time.Time, zone *string) string {
+	if zone != nil && *zone != "" {
+		name := cmp.Or(outingZoneLinks[*zone], *zone)
+		if location, err := timezone.LoadRecorded(name); err == nil {
+			return startedAt.In(location).Format(time.DateOnly)
+		}
+	}
+	return startedAt.UTC().Format(time.DateOnly)
 }
 
 func (db *DB) withOutingSnapshot(ctx context.Context, userID string, read func(pgx.Tx, string, OutingCalendar) error) error {

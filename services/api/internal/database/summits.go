@@ -129,18 +129,21 @@ type SummitVisit struct {
 	// OsmType and OsmID are the summit's OSM identity ("N", "W" or "R" plus
 	// the id; node and way ids overlap). OsmType is nil for tags whose type
 	// could not be determined when the column was introduced.
-	OsmType      *string
-	OsmID        *int64
-	Category     string  // "summit" or "pass" (passes include saddles)
-	Subtype      *string // POI subtype, e.g. "peak", "volcano", "saddle", "road"; nil when the POI is not imported
-	Name         string
-	ElevationM   *float64
-	VisitCount   int
-	FirstVisit   time.Time
-	LastVisit    time.Time
-	Lat          *float64
-	Lng          *float64
-	CountryCodes []string // all country codes where this summit was visited from
+	OsmType    *string
+	OsmID      *int64
+	Category   string  // "summit" or "pass" (passes include saddles)
+	Subtype    *string // POI subtype, e.g. "peak", "volcano", "saddle", "road"; nil when the POI is not imported
+	Name       string
+	Unnamed    bool // neither the map data nor a visit names it; Name is a stand-in
+	ElevationM *float64
+	VisitCount int
+	FirstVisit time.Time
+	// FirstVisitDay is the local date on which the outing of the first visit began.
+	FirstVisitDay string
+	LastVisit     time.Time
+	Lat           *float64
+	Lng           *float64
+	CountryCodes  []string // all country codes where this summit was visited from
 }
 
 // SummitCollectionFilter holds optional filter parameters for GetSummitCollection.
@@ -306,11 +309,11 @@ func summitCollection(ctx context.Context, q countryQuerier, cols osmBoundaryCol
 			(SELECT p4.subtype FROM osm_pois p4 WHERE p4.osm_type = g.osm_type AND p4.osm_id = g.osm_id AND p4.category = g.category LIMIT 1) AS subtype,
 			COALESCE(
 				(SELECT p5.name FROM osm_pois p5 WHERE p5.osm_type = g.osm_type AND p5.osm_id = g.osm_id AND p5.category = g.category AND p5.name <> '' ORDER BY p5.source_region LIMIT 1),
-				(array_agg(g.name ORDER BY g.created_at DESC NULLS LAST, g.id) FILTER (WHERE g.name <> ''))[1],
-				'Unbekannter Gipfel') AS name,
+				(array_agg(g.name ORDER BY g.created_at DESC NULLS LAST, g.id) FILTER (WHERE g.name <> ''))[1]) AS name,
 			MAX(g.ele_m) AS ele_m,
 			COUNT(DISTINCT g.outing_id) AS visit_count,
 			MIN(w.started_at) AS first_visit,
+			(array_agg(w.timezone ORDER BY w.started_at, g.outing_id))[1] AS first_visit_zone,
 			MAX(w.started_at) AS last_visit,
 			COALESCE(
 				(SELECT ST_Y(` + pois.PointSQL + `) FROM osm_pois p WHERE p.osm_type = g.osm_type AND p.osm_id = g.osm_id AND p.category IN ('summit','pass') LIMIT 1),
@@ -320,7 +323,7 @@ func summitCollection(ctx context.Context, q countryQuerier, cols osmBoundaryCol
 				AVG(g.lng)) AS lng,
 			(SELECT p3.source_region FROM osm_pois p3 WHERE p3.osm_type = g.osm_type AND p3.osm_id = g.osm_id AND p3.category IN ('summit','pass') AND p3.source_region = ANY($2) ORDER BY p3.source_region LIMIT 1) AS summit_region
 		FROM place_visits g
-		CROSS JOIN LATERAL (SELECT started_at FROM activities WHERE id = g.outing_id OFFSET 0) w` +
+		CROSS JOIN LATERAL (SELECT started_at, timezone FROM activities WHERE id = g.outing_id OFFSET 0) w` +
 		whereSQL("WHERE", filters) + `
 		GROUP BY g.osm_type, g.osm_id, g.category` +
 		whereSQL("HAVING", elevations) + `
@@ -335,13 +338,19 @@ func summitCollection(ctx context.Context, q countryQuerier, cols osmBoundaryCol
 	var summits []SummitVisit
 	for rows.Next() {
 		var sv SummitVisit
-		var summitRegion *string
+		var name, firstZone, summitRegion *string
 		if err := rows.Scan(
-			&sv.OsmType, &sv.OsmID, &sv.Category, &sv.Subtype, &sv.Name, &sv.ElevationM, &sv.VisitCount,
-			&sv.FirstVisit, &sv.LastVisit, &sv.Lat, &sv.Lng,
+			&sv.OsmType, &sv.OsmID, &sv.Category, &sv.Subtype, &name, &sv.ElevationM, &sv.VisitCount,
+			&sv.FirstVisit, &firstZone, &sv.LastVisit, &sv.Lat, &sv.Lng,
 			&summitRegion,
 		); err != nil {
 			return nil, fmt.Errorf("summit collection scan: %w", err)
+		}
+		sv.FirstVisitDay = outingDay(sv.FirstVisit, firstZone)
+		if name != nil {
+			sv.Name = *name
+		} else {
+			sv.Name, sv.Unnamed = "Unbekannter Gipfel", true
 		}
 		switch {
 		case summitRegion != nil:

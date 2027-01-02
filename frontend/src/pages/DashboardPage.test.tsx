@@ -6,19 +6,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchActivities, fetchLatest, type LatestActivity, type LatestTour } from '@/api/activities'
 import {
   fetchHRVToday,
-  fetchLifetimeStats,
   fetchReadiness,
   fetchRecentTraining,
   fetchWeightAnalysis,
-  fetchYearlyOverview,
+  fetchYearRidge,
   type HRVToday,
   type RecentTraining,
+  type RidgeTour,
+  type RidgeYear,
+  type YearRidge,
 } from '@/api/analytics'
 import { fetchAreaMap, type AreaMap } from '@/api/areaMap'
 import { ApiError, apiDownload } from '@/api/client'
 import { fetchMaintenanceAlerts } from '@/api/gear'
 import { fetchTrackPreviews } from '@/api/heatmap'
 import { fetchImportQueueCount } from '@/api/importQueue'
+import { fetchSummitCollection } from '@/api/summits'
 import { i18n } from '@/i18n/i18n'
 import DashboardPage from './DashboardPage'
 
@@ -28,24 +31,31 @@ const account = vi.hoisted(() => ({
   timezone: 'Europe/Vienna',
   today: '2026-06-15',
   user: { user_id: 'u1' },
+  capabilities: {} as Record<string, boolean>,
+  size: { width: 1248, height: 540 },
 }))
 
-vi.mock('@/providers/UserProvider', () => ({ useUser: () => account, useAccountToday: () => account.today }))
+vi.mock('@/providers/UserProvider', () => ({
+  useUser: () => account,
+  useCurrentUserId: () => 'u1',
+  useAccountToday: () => account.today,
+}))
 vi.mock('@/api/activities', () => ({ fetchActivities: vi.fn(), fetchLatest: vi.fn() }))
 vi.mock('@/api/areaMap', () => ({ fetchAreaMap: vi.fn() }))
 vi.mock('@/api/heatmap', () => ({ fetchTrackPreviews: vi.fn() }))
 vi.mock('@/api/gear', () => ({ fetchMaintenanceAlerts: vi.fn() }))
+vi.mock('@/api/summits', () => ({ fetchSummitCollection: vi.fn() }))
+vi.mock('@/hooks/useCapabilities', () => ({ useCapabilities: () => ({ data: account.capabilities }) }))
 vi.mock('@/api/importQueue', () => ({ fetchImportQueueCount: vi.fn() }))
 vi.mock('@/api/analytics', () => ({
   fetchHRVToday: vi.fn(),
   fetchReadiness: vi.fn(),
   fetchRecentTraining: vi.fn(),
   fetchWeightAnalysis: vi.fn(),
-  fetchLifetimeStats: vi.fn(),
-  fetchYearlyOverview: vi.fn(),
+  fetchYearRidge: vi.fn(),
 }))
 vi.mock('@/api/client', async original => ({ ...(await original<object>()), apiDownload: vi.fn() }))
-vi.mock('@/components/dashboard/useElementSize', () => ({ useElementSize: () => ({ width: 1248, height: 540 }) }))
+vi.mock('@/components/dashboard/useElementSize', () => ({ useElementSize: () => account.size }))
 
 const activity = (id: string, title: string, extra = {}) =>
   ({
@@ -144,16 +154,34 @@ const readiness = (extra = {}) =>
     computed_at: new Date().toISOString(),
     ...extra,
   }) as never
-const stats = (extra = {}) =>
-  ({
-    total_activities: 61,
-    total_distance_m: 1_359_000,
-    total_elevation_m: 54_609,
-    total_elevation_loss_m: 53_100,
-    total_moving_time_s: 131 * 3600,
-    lifts_deducted: { distance: false, ascent: false, descent: false },
-    ...extra,
-  }) as never
+/** Each week has a single tour, whose id names year and week. */
+const ridgeYear = (year: number, total: RidgeYear['total'], weeks: Record<number, number> = {}): RidgeYear => ({
+  year,
+  total,
+  same_day: total,
+  weeks: Object.entries(weeks).map(([week, ascent]) => {
+    const id = `${year}-${week}`
+    return { week: Number(week), ...sums(1, 3600, 10_000, ascent, ascent), most_ascent: id, most_descent: id }
+  }),
+})
+const ridge = (years: RidgeYear[], today = account.today): YearRidge => ({
+  today,
+  years,
+  tours: years.flatMap(({ year, weeks }) =>
+    weeks.map(
+      ({ week, most_ascent, most_descent: _, ...values }): RidgeTour => ({
+        id: most_ascent,
+        title: `Tour ${year}/${week}`,
+        title_is_manual: true,
+        date: `${year}-06-20`,
+        sport_type: 'cycling',
+        is_electric: false,
+        ...values,
+      }),
+    ),
+  ),
+})
+const thisYear = sums(61, 131 * 3600, 1_359_000, 54_609, 53_100)
 
 let client: QueryClient
 function renderPage() {
@@ -169,7 +197,13 @@ function renderPage() {
 const section = (name: string) => screen.findByRole('region', { name })
 
 beforeEach(() => {
-  Object.assign(account, { locale: 'de', units: 'metric', today: '2026-06-15' })
+  Object.assign(account, {
+    locale: 'de',
+    units: 'metric',
+    today: '2026-06-15',
+    capabilities: {},
+    size: { width: 1248, height: 540 },
+  })
   localStorage.clear()
   vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:relief'), revokeObjectURL: vi.fn() }))
   vi.mocked(fetchLatest).mockResolvedValue({ tour, activity: null })
@@ -186,8 +220,8 @@ beforeEach(() => {
     readiness({ refused: true, refusal_reason: 'no_data', score: null, level: null }),
   )
   vi.mocked(fetchHRVToday).mockResolvedValue(hrv(null))
-  vi.mocked(fetchLifetimeStats).mockResolvedValue(stats())
-  vi.mocked(fetchYearlyOverview).mockResolvedValue([])
+  vi.mocked(fetchYearRidge).mockResolvedValue(ridge([ridgeYear(2026, thisYear)]))
+  vi.mocked(fetchSummitCollection).mockResolvedValue([])
   vi.mocked(apiDownload).mockResolvedValue({ blob: new Blob(['x']), headers: new Headers() })
 })
 
@@ -635,11 +669,9 @@ describe('training', () => {
   it('has no switch if there is only time, and keeps the choice', async () => {
     localStorage.setItem('skadia-dashboard-measure', 'distance')
     vi.mocked(fetchRecentTraining).mockResolvedValue({ ...noTraining, total: sums(1, 1800) })
-    vi.mocked(fetchLifetimeStats).mockResolvedValue(
-      stats({ total_distance_m: 0, total_elevation_m: 0, total_elevation_loss_m: 0 }),
-    )
+    vi.mocked(fetchYearRidge).mockResolvedValue(ridge([ridgeYear(2026, sums(61, 131 * 3600))]))
     renderPage()
-    expect(within(await section('Jahr 2026')).getByText('131 h')).toBeInTheDocument()
+    expect(within(await section('Jahr 2026')).getAllByText('131 h')).not.toHaveLength(0)
     await waitFor(() => expect(screen.queryByRole('group')).not.toBeInTheDocument())
     expect(localStorage.getItem('skadia-dashboard-measure')).toBe('distance')
   })
@@ -725,75 +757,256 @@ describe('open points', () => {
 })
 
 describe('year', () => {
-  it('compares with the same day a year before', async () => {
-    vi.mocked(fetchLifetimeStats).mockImplementation(async params =>
-      params.startsWith('from=2026')
-        ? stats()
-        : stats({ total_activities: 189, total_elevation_m: 30_000, total_elevation_loss_m: 29_000 }),
+  const show = (...years: RidgeYear[]) => vi.mocked(fetchYearRidge).mockResolvedValue(ridge(years))
+  const lifts = (total: RidgeYear['total'], deducted: object) => ({
+    ...total,
+    lifts_deducted: { ...total.lifts_deducted, ...deducted },
+  })
+  const week = (shown: HTMLElement) => within(shown).getByRole('heading', { level: 3 })
+
+  it('compares with the same day, the whole year before and the strongest year', async () => {
+    show(
+      ridgeYear(2026, thisYear),
+      { ...ridgeYear(2025, sums(189, 9000, 90_000, 86_000, 85_000)), same_day: sums(80, 9000, 9000, 30_000, 29_000) },
+      ridgeYear(2022, sums(200, 9000, 90_000, 104_000, 103_000)),
     )
     renderPage()
     const shown = await section('Jahr 2026')
-    expect(within(shown).getByRole('button', { name: /54\.609 m/ })).toHaveTextContent(
-      'Aufstieg2025 bis zum selben Tag: 30.000 m',
-    )
+    const ascent = within(shown).getByRole('button', { name: /54\.609 m/ })
+    expect(ascent).toHaveTextContent('Aufstieg2025 bis zum selben Tag: 30.000 m')
     expect(within(shown).getByRole('button', { name: /^131 h/ })).toHaveAttribute('aria-pressed', 'true')
-    expect(fetchLifetimeStats).toHaveBeenCalledWith('from=2026-01-01&to=2026-06-15')
-    expect(fetchLifetimeStats).toHaveBeenCalledWith('from=2025-01-01&to=2025-06-15')
+    fireEvent.click(ascent)
+    expect(shown).toHaveTextContent('2025 insgesamt: 86.000 m. Stärkstes Jahr: 2022 mit 104.000 m.')
+    // Years without activities stand between the others.
+    expect(within(shown).getByText('2023: 0 m')).toBeInTheDocument()
   })
 
-  it('compares 29 February with the 28th', async () => {
-    account.today = '2028-02-29'
+  it('names the year before once if it was the strongest', async () => {
+    show(ridgeYear(2026, sums(1, 3600)), ridgeYear(2025, sums(9, 7200)))
     renderPage()
-    await waitFor(() => expect(fetchLifetimeStats).toHaveBeenCalledWith('from=2027-01-01&to=2027-02-28'))
+    const shown = await section('Jahr 2026')
+    expect(shown).toHaveTextContent('Stärkstes Jahr: 2025 mit 2 h.')
+    expect(shown).not.toHaveTextContent('insgesamt')
+  })
+
+  it('compares a single year with nothing', async () => {
+    renderPage()
+    const shown = await section('Jahr 2026')
+    expect(shown).not.toHaveTextContent('2025')
+    expect(shown).not.toHaveTextContent('Stärkstes')
   })
 
   it('shows the last year with an activity as long as the present one is empty', async () => {
     account.today = '2026-01-01'
-    vi.mocked(fetchLifetimeStats).mockImplementation(async params =>
-      stats({ total_activities: params.startsWith('from=2026') ? 0 : 12 }),
-    )
-    vi.mocked(fetchYearlyOverview).mockResolvedValue([
-      { year: 2021, count: 4 },
-      { year: 2023, count: 12 },
-      { year: 2024, count: 0 },
-    ] as never)
+    show(ridgeYear(2023, thisYear, { 52: 700 }), ridgeYear(2022, thisYear))
     renderPage()
-    expect(within(await section('Jahr 2023')).getByText('2022: 54.609 m')).toBeInTheDocument()
-    expect(fetchLifetimeStats).toHaveBeenCalledWith('from=2022-01-01&to=2022-12-31')
+    const shown = await section('Jahr 2023')
+    expect(within(shown).getByText('2022: 54.609 m')).toBeInTheDocument()
+    expect(shown).not.toHaveTextContent('selben Tag')
+    expect(week(shown)).toHaveTextContent('Woche ab 24. Dezember')
+    expect(within(shown).getByRole('link')).toHaveAttribute('href', '/activities/2023-52')
   })
 
   it('is missing if no activity counts', async () => {
-    vi.mocked(fetchLifetimeStats).mockResolvedValue(stats({ total_activities: 0 }))
+    show()
     renderPage()
     await section('Letzte Tour')
     await waitFor(() => expect(client.isFetching()).toBe(0))
     expect(screen.queryByRole('region', { name: /Jahr/ })).not.toBeInTheDocument()
   })
 
-  it('says so as well if only the total of the year before leaves out lifts', async () => {
-    vi.mocked(fetchLifetimeStats).mockImplementation(async params =>
-      params.startsWith('from=2026')
-        ? stats()
-        : stats({ lifts_deducted: { distance: true, ascent: true, descent: false } }),
-    )
+  it('says so and loads again after an error, such as from an older server', async () => {
+    vi.mocked(fetchYearRidge).mockRejectedValueOnce(new Error('no'))
     renderPage()
+    const message = await screen.findByText(/Jahreswerte konnten nicht geladen/)
+    expect(screen.queryByRole('region', { name: /Jahr/ })).not.toBeInTheDocument()
+    fireEvent.click(within(message).getByRole('button'))
+    expect(await section('Jahr 2026')).toBeInTheDocument()
+  })
+
+  it('tells where lifts are left out', async () => {
+    const before = ridgeYear(2025, lifts(thisYear, { ascent: true, distance: true }))
+    show(ridgeYear(2026, thisYear), before)
+    const { unmount } = renderPage()
     const shown = await section('Jahr 2026')
     expect(within(shown).getByText('Aufstieg ohne Lift')).toBeInTheDocument()
     expect(within(shown).getByText('Strecke ohne Lift')).toBeInTheDocument()
     expect(within(shown).getByText('Abstieg')).toBeInTheDocument()
+    unmount()
+
+    // Only an older year: the totals above are not marked, but those of the years are.
+    show(ridgeYear(2026, thisYear), { ...before, year: 2023 })
+    localStorage.setItem('skadia-dashboard-measure', 'ascent')
+    renderPage()
+    const other = await section('Jahr 2026')
+    expect(within(other).getByText('Aufstieg')).toBeInTheDocument()
+    expect(other).toHaveTextContent('Alle Jahre ohne Lift.')
+    fireEvent.click(within(other).getByRole('button', { name: /Abstieg/ }))
+    expect(other).not.toHaveTextContent('ohne Lift')
   })
 
-  it('does not compare with an empty year and tells for each total whether lifts are left out', async () => {
-    vi.mocked(fetchLifetimeStats).mockImplementation(async params =>
-      params.startsWith('from=2026')
-        ? stats({ lifts_deducted: { distance: false, ascent: true, descent: false } })
-        : stats({ total_activities: 0 }),
-    )
+  it('shows six years and short months on a phone', async () => {
+    account.size = { width: 350, height: 300 }
+    show(...Array.from({ length: 12 }, (_, i) => ridgeYear(2026 - i, thisYear)))
     renderPage()
     const shown = await section('Jahr 2026')
-    expect(within(shown).getByText('Aufstieg ohne Lift')).toBeInTheDocument()
-    expect(within(shown).getByText('Strecke')).toBeInTheDocument()
-    expect(shown).not.toHaveTextContent('2025')
+    expect(within(shown).getByText('2021: 131 h')).toBeInTheDocument()
+    expect(within(shown).queryByText('2020: 131 h')).not.toBeInTheDocument()
+    expect(within(shown).getAllByText('J')).toHaveLength(3)
+  })
+
+  it('shows the chosen week of the newest three years with their biggest tours', async () => {
+    localStorage.setItem('skadia-dashboard-measure', 'ascent')
+    const years = [2026, 2025, 2024, 2023].map(year => ridgeYear(year, thisYear, { 24: year, 25: 100 }))
+    years[1].weeks[0] = { ...years[1].weeks[0], activities: 2, most_descent: '2024-24' }
+    years[1].weeks[0] = { ...years[1].weeks[0], ...lifts(years[1].weeks[0], { ascent: true }) }
+    show(...years)
+    renderPage()
+    const shown = await section('Jahr 2026')
+    const slider = within(shown).getByRole('slider', { name: 'Wochen des Jahres' })
+    const links = () =>
+      within(shown)
+        .getAllByRole('link')
+        .map(link => [link.getAttribute('href'), link.textContent])
+    // The present week comes first.
+    expect(week(shown)).toHaveTextContent('Woche ab 11. Juni')
+    expect(links()).toEqual([
+      ['/activities/2026-24', '2026: 2.026 mTour 2026/24'],
+      ['/activities/2025-24', '2025: 2.025 m ohne LiftMeister Aufstieg: Tour 2025/24'],
+      ['/activities/2024-24', '2024: 2.024 mTour 2024/24'],
+    ])
+    expect(slider).toHaveAttribute(
+      'aria-valuetext',
+      'Woche ab 11. Juni, 2026: 2.026 m, 2025: 2.025 m ohne Lift, 2024: 2.024 m',
+    )
+    fireEvent.keyDown(slider, { key: 'ArrowRight' })
+    expect(week(shown)).toHaveTextContent('Woche ab 18. Juni')
+    expect(slider).toHaveAttribute('aria-valuenow', '25')
+    // The choice stays, so that the links below can be reached.
+    fireEvent.blur(slider)
+    expect(week(shown)).toHaveTextContent('Woche ab 18. Juni')
+    fireEvent.keyDown(slider, { key: 'End' })
+    expect(shown).toHaveTextContent('In dieser Woche gibt es in keinem Jahr eine Aktivität.')
+    fireEvent.keyDown(slider, { key: 'Home' })
+    expect(slider).toHaveAttribute('aria-valuenow', '1')
+  })
+
+  it('takes the biggest tour by descent if that is shown', async () => {
+    const year = ridgeYear(2026, thisYear, { 23: 900, 24: 800 })
+    year.weeks[1].most_descent = '2026-23'
+    show(year)
+    localStorage.setItem('skadia-dashboard-measure', 'descent')
+    renderPage()
+    expect(within(await section('Jahr 2026')).getByRole('link')).toHaveAttribute('href', '/activities/2026-23')
+  })
+
+  it('names by what the biggest tour of a week was chosen', async () => {
+    const year = ridgeYear(2026, thisYear, { 23: 0, 24: 800 })
+    year.weeks = year.weeks.map(week => ({ ...week, activities: 2 }))
+    show(year)
+    renderPage()
+    const shown = await section('Jahr 2026')
+    const link = () => within(shown).getByRole('link')
+    // Time and distance do not choose another tour than ascent.
+    expect(link()).toHaveTextContent('Meister Aufstieg: Tour 2026/24')
+    fireEvent.click(within(shown).getByRole('button', { name: /Abstieg/ }))
+    expect(link()).toHaveTextContent('Meister Abstieg: Tour 2026/24')
+    fireEvent.keyDown(within(shown).getByRole('slider'), { key: 'ArrowLeft' })
+    expect(link()).toHaveTextContent('Größte Tour: Tour 2026/23')
+  })
+
+  it('offers what only an earlier year has', async () => {
+    vi.mocked(fetchRecentTraining).mockResolvedValue({ ...noTraining, total: sums(1, 1800) })
+    show(ridgeYear(2026, sums(5, 18_000)), ridgeYear(2025, sums(5, 18_000, 90_000, 1200, 0), { 24: 1200 }))
+    renderPage()
+    const shown = await section('Jahr 2026')
+    expect(within(shown).getAllByRole('button')).toHaveLength(3)
+    expect(within(shown).getByRole('button', { name: /Strecke/ })).toBeInTheDocument()
+    fireEvent.click(within(shown).getByRole('button', { name: /Aufstieg/ }))
+    expect(shown).toHaveTextContent('Stärkstes Jahr: 2025 mit 1.200 m.')
+  })
+})
+
+describe('first summits', () => {
+  const summit = (osm_id: number, name: string, first_visit_day: string | undefined, extra = {}) =>
+    ({
+      osm_type: 'N',
+      osm_id,
+      name,
+      category: 'summit',
+      unnamed: false,
+      elevation_m: 2000,
+      first_visit: `${first_visit_day}T12:00:00Z`,
+      first_visit_day,
+      ...extra,
+    }) as never
+  const region = () => screen.queryByRole('region', { name: 'Zum ersten Mal oben, 2026' })
+
+  it('are those of the year with a name, the newest first', async () => {
+    account.capabilities = { geo_poi_enrichment: true }
+    vi.mocked(fetchSummitCollection).mockResolvedValue([
+      summit(1, 'Erster', '2026-01-01', { first_visit: '2025-12-31T23:30:00Z' }),
+      summit(2, 'Zweiter', '2026-05-02', { elevation_m: null }),
+      summit(3, 'Vorjahr', '2025-12-31'),
+      summit(4, 'Ein Pass', '2026-05-01', { category: 'pass' }),
+      summit(5, 'Ohne Namen', '2026-05-01', { unnamed: true }),
+      summit(6, 'Alter Server', undefined),
+    ])
+    renderPage()
+    const shown = await section('Zum ersten Mal oben, 2026')
+    expect(
+      within(shown)
+        .getAllByRole('listitem')
+        .map(item => item.textContent),
+    ).toEqual(['Zweiter2. Mai', 'Erster2.000 m, 1. Jan.'])
+    expect(within(shown).queryByRole('link')).not.toBeInTheDocument()
+  })
+
+  it('lead to the collection if there are more than five', async () => {
+    account.capabilities = { geo_poi_enrichment: true }
+    vi.mocked(fetchSummitCollection).mockResolvedValue(
+      Array.from({ length: 6 }, (_, i) => summit(i, `Gipfel ${i}`, `2026-05-0${i + 1}`)),
+    )
+    renderPage()
+    const shown = await section('Zum ersten Mal oben, 2026')
+    expect(within(shown).getAllByRole('listitem')).toHaveLength(5)
+    expect(within(shown).getByRole('link', { name: 'Weitere' })).toHaveAttribute('href', '/summits')
+  })
+
+  it('are missing without a new one or without the data, and say when they could not be loaded', async () => {
+    const { unmount } = renderPage()
+    await section('Jahr 2026')
+    expect(fetchSummitCollection).not.toHaveBeenCalled()
+    expect(region()).not.toBeInTheDocument()
+    unmount()
+    account.capabilities = { geo_poi_enrichment: true }
+    vi.mocked(fetchSummitCollection).mockRejectedValue(new Error('no'))
+    renderPage()
+    expect(await screen.findByText(/Gipfel konnten nicht geladen/)).toBeInTheDocument()
+    expect(region()).not.toBeInTheDocument()
+  })
+})
+
+describe('earlier years', () => {
+  it('show the biggest tours of this time, whatever week is chosen', async () => {
+    localStorage.setItem('skadia-dashboard-measure', 'ascent')
+    vi.mocked(fetchYearRidge).mockResolvedValue(
+      ridge([ridgeYear(2026, thisYear, { 24: 500 }), ridgeYear(2025, thisYear, { 23: 600, 40: 900 })]),
+    )
+    renderPage()
+    const shown = await section('Um diese Zeit in früheren Jahren')
+    fireEvent.keyDown(screen.getByRole('slider', { name: 'Wochen des Jahres' }), { key: 'End' })
+    const tours = within(shown).getAllByRole('link')
+    expect(tours).toHaveLength(1)
+    expect(tours[0]).toHaveAttribute('href', '/activities/2025-23')
+    expect(tours[0]).toHaveTextContent('Tour 2025/2320. Juni 2025, 600 m')
+    await waitFor(() => expect(fetchTrackPreviews).toHaveBeenCalledWith(['2025-23'], { includeLine: true }))
+  })
+
+  it('are missing without a tour', async () => {
+    renderPage()
+    await section('Jahr 2026')
+    expect(screen.queryByRole('region', { name: /früheren Jahren/ })).not.toBeInTheDocument()
   })
 })
 

@@ -16,12 +16,14 @@ export function pointAt<T>(points: readonly T[], position: (point: T) => number,
 /**
  * A point that a pointer, a finger or the arrow keys move along a curve from 0 to
  * total. `frame` belongs on the whole picture and `slider` on the part with the
- * curve. No point is chosen until then.
+ * curve. No point is chosen until then, and none afterwards. With `first`, that
+ * point is chosen from the start, and the last one chosen stays.
  */
-export function useScrub<T>(points: readonly T[], position: (point: T) => number, total: number) {
+export function useScrub<T>(points: readonly T[], position: (point: T) => number, total: number, first?: T) {
   const [chosen, setChosen] = useState<{ of: readonly T[]; point: T } | null>(null)
   // A point of an earlier curve is not on this one.
-  const point = chosen?.of === points ? chosen.point : undefined
+  const point = chosen?.of === points ? chosen.point : first
+  const leave = () => first === undefined && setChosen(null)
   const choose = (next: T | undefined) => {
     if (next === undefined) return
     setChosen(current => (current?.of === points && current.point === next ? current : { of: points, point: next }))
@@ -57,7 +59,7 @@ export function useScrub<T>(points: readonly T[], position: (point: T) => number
     frame: {
       onPointerMove: follow,
       // After a finger is lifted the point stays where it was.
-      onPointerLeave: (event: PointerEvent) => event.pointerType !== 'touch' && setChosen(null),
+      onPointerLeave: (event: PointerEvent) => event.pointerType !== 'touch' && leave(),
     },
     slider: {
       role: 'slider',
@@ -68,7 +70,7 @@ export function useScrub<T>(points: readonly T[], position: (point: T) => number
       onKeyDown: step,
       onPointerDown: follow,
       onFocus: (event: FocusEvent) => event.currentTarget.matches(':focus-visible') && !point && choose(points[0]),
-      onBlur: () => setChosen(null),
+      onBlur: leave,
     },
   } as const
 }

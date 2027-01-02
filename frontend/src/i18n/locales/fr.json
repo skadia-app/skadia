@@ -5685,6 +5685,20 @@
     "allCount": "Voir les {{count}}",
     "fewer": "Réduire",
     "year": "Année {{year}}",
+    "ridge": {
+      "week": "Semaine à partir du {{day}}",
+      "weeks": "Semaines de l’année",
+      "whole": "{{year}} au total : {{value}}.",
+      "strongest": "Meilleure année : {{year}} avec {{value}}.",
+      "withoutLifts": "Toutes les années hors remontées mécaniques.",
+      "biggest": "Plus grande sortie : {{title}}",
+      "mostAscent": "Plus forte montée : {{title}}",
+      "mostDescent": "Plus forte descente : {{title}}",
+      "noWeek": "Aucune année ne compte d’activité cette semaine-là."
+    },
+    "firstSummits": "Premières fois au sommet, {{year}}",
+    "moreSummits": "Autres",
+    "earlierYears": "À cette période les années passées",
     "errors": {
       "recent": "Impossible de charger tes dernières activités.",
       "previews": "Impossible de charger les tracés et les valeurs.",
@@ -5695,6 +5709,7 @@
       "lifts": "Impossible de charger les trajets en remontée non confirmés.",
       "values": "Impossible de charger les valeurs inhabituelles.",
       "year": "Impossible de charger les valeurs de l’année.",
+      "summits": "Impossible de charger tes sommets.",
       "latest": "Impossible de charger ta dernière activité.",
       "training": "Impossible de charger ton entraînement des derniers jours.",
       "weight": "Impossible de charger ton poids."

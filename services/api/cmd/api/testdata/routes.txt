@@ -183,6 +183,7 @@ required      GET    /api/v1/analytics/training-volume
 required      GET    /api/v1/analytics/weight
 required      GET    /api/v1/analytics/year-progression
 required      GET    /api/v1/analytics/year-progression-rolling
+required      GET    /api/v1/analytics/year-ridge
 required      GET    /api/v1/analytics/yearly-overview
 required      GET    /api/v1/analytics/zone-distribution
 session       GET    /api/v1/auth/api-keys

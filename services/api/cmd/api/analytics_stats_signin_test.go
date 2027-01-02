@@ -258,6 +258,7 @@ func TestAnalyticsStatsAfterWebSignIn(t *testing.T) {
 		"/api/v1/analytics/yearly-overview",
 		"/api/v1/analytics/streaks",
 		"/api/v1/analytics/recent-training",
+		"/api/v1/analytics/year-ridge",
 	}
 
 	t.Run("A/B/A isolation over reused connection on all bound routes", func(t *testing.T) {
@@ -375,6 +376,12 @@ func TestAnalyticsStatsAfterWebSignIn(t *testing.T) {
 				}
 				if err := json.Unmarshal(f.get(t, boundRoutes[12], tc.acct.token, http.StatusOK), &recent); err != nil || len(recent.Days) != 7 || recent.Total.DistanceM != wantRecent {
 					t.Fatalf("recent-training = %+v (%v), want %v", recent, err, wantRecent)
+				}
+
+				var ridge database.YearRidge
+				if err := json.Unmarshal(f.get(t, boundRoutes[13], tc.acct.token, http.StatusOK), &ridge); err != nil ||
+					len(ridge.Years) != 1 || ridge.Years[0].Total.DistanceM != tc.dist || len(ridge.Tours) != 1 || ridge.Tours[0].ID != tc.recAct {
+					t.Fatalf("year-ridge = %+v (%v), want only %s", ridge, err, tc.recAct)
 				}
 			})
 		}

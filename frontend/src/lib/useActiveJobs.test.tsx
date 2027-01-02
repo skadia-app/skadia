@@ -203,6 +203,7 @@ describe('invalidateQueriesForCompletedJob', () => {
       invalidateQueriesForCompletedJob(queryClient, makeJob({ job_type: jobType, entity_id: 'activity-1' }))
 
       expect(invalidateSpy, jobType).toHaveBeenCalledWith({ queryKey: ['summit-tile-version'] })
+      expect(invalidateSpy, jobType).toHaveBeenCalledWith({ queryKey: ['summit-collection-all'] })
     }
   })
 

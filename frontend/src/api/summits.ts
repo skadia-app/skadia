@@ -9,9 +9,13 @@ export interface SummitVisit {
   /** POI subtype, e.g. 'peak', 'volcano', 'saddle', 'road'; null when the POI is not imported. */
   subtype: string | null
   name: string
+  /** The name is only a stand-in. Missing from an older server. */
+  unnamed?: boolean
   elevation_m: number | null
   visit_count: number
   first_visit: string
+  /** The local day on which the activity of the first visit began. Missing from an older server. */
+  first_visit_day?: string
   last_visit: string
   lat: number | null
   lng: number | null

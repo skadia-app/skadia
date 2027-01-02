@@ -14,15 +14,22 @@ interface UseSummitCollectionOptions {
   yearFilter: string
 }
 
-export function useSummitCollection({ countryFilter, elevClass, yearFilter }: UseSummitCollectionOptions) {
+/** Every summit and pass the user has visited. */
+export function useAllSummits(enabled = true) {
   // user_id in the query key — visited summits are user-private; prevents
   // cross-user cache hits if logout clear() ever fails.
   const userId = useCurrentUserId()
-  const { data: allSummits, isLoading: isLoadingAll } = useQuery({
+  return useQuery({
     queryKey: ['summit-collection-all', userId],
     queryFn: () => fetchSummitCollection(),
     staleTime: 5 * 60 * 1000,
+    enabled,
   })
+}
+
+export function useSummitCollection({ countryFilter, elevClass, yearFilter }: UseSummitCollectionOptions) {
+  const userId = useCurrentUserId()
+  const { data: allSummits, isLoading: isLoadingAll } = useAllSummits()
 
   const isFiltered = !!(countryFilter || elevClass.min != null || elevClass.max != null || yearFilter)
 

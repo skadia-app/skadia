@@ -8,7 +8,7 @@ import { USER_PROFILE_KEY } from '@/hooks/useUserProfile'
 import { CAPABILITIES_QUERY_KEY } from '@/hooks/useCapabilities'
 import type { ActiveJob } from '@/api/jobs'
 import { invalidateAfterLiftChange } from '@/lib/activityEditInvalidation'
-import { countingRefreshInvalidation } from '@/lib/countingInvalidation'
+import { countingRefreshInvalidation, invalidateSummitVisits } from '@/lib/countingInvalidation'
 import { invalidateOpenPairs } from '@/lib/fusionCacheInvalidation'
 import { invalidateImportedActivities } from '@/lib/importedActivitiesInvalidation'
 import { invalidateSportReaders } from '@/lib/sportConflictInvalidation'
@@ -168,7 +168,7 @@ export function invalidateQueriesForCompletedJob(
   if (job.job_type === 'activity_recompute' && job.entity_id) {
     invalidateActivityRecomputeQueries(queryClient, job.entity_id)
     // Re-enrichment recreates the activity's summit and pass visits.
-    queryClient.invalidateQueries({ queryKey: ['summit-tile-version'] })
+    invalidateSummitVisits(queryClient)
     // The reprocess re-checks the totals even when no effective value changed
     // (so no derived recompute follows).
     invalidateValueCheck(queryClient, job.entity_id)
@@ -210,7 +210,7 @@ export function invalidateQueriesForCompletedJob(
     queryClient.invalidateQueries({ queryKey: ['activity-track-summary'] })
     // Bulk reprocessing reruns lift detection on all activities — broadcast-invalidate.
     queryClient.invalidateQueries({ queryKey: ['lift-candidates'] })
-    queryClient.invalidateQueries({ queryKey: ['summit-tile-version'] })
+    invalidateSummitVisits(queryClient)
     if (job.job_type === 'enrichment_backfill') {
       queryClient.invalidateQueries({ queryKey: ['activity'] })
     }

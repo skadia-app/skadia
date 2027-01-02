@@ -3,9 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import type { ActivitySummary } from '@/api/activitySummary'
-import { fetchTrackPreviews, type TrackPreviewItem } from '@/api/heatmap'
-import { SportIcon } from '@/components/SportIcon'
-import { trackShapes } from '@/lib/trackShapes'
+import { fetchTrackPreviews } from '@/api/heatmap'
 import { useAccountToday } from '@/providers/UserProvider'
 import { activityTitle } from './activityFacts'
 import { useMeasureText, type Measure } from './measures'
@@ -13,6 +11,7 @@ import { activityDay } from './relativeDay'
 import { Row, Rows } from './Row'
 import { ACTION_CLASS, Section } from './Section'
 import { SectionError } from './SectionError'
+import { TrackShape } from './TrackShape'
 
 /** The newest activities with the shape of their tracks and the chosen measure. */
 export function RecentActivities({
@@ -64,7 +63,7 @@ export function RecentActivities({
           <Row
             key={activity.id}
             to={`/activities/${activity.id}`}
-            icon={<Shape activity={activity} preview={previews.get(activity.id)} pending={isPending} />}
+            icon={<TrackShape activity={activity} preview={previews.get(activity.id)} pending={isPending} />}
             title={activityTitle(activity)}
             value={
               <span className="inline-block text-right first-letter:uppercase">
@@ -76,42 +75,5 @@ export function RecentActivities({
       </Rows>
       {isError && !data && <SectionError message={t('dashboardPage.errors.previews')} onRetry={refetch} />}
     </Section>
-  )
-}
-
-function Shape({
-  activity,
-  preview,
-  pending,
-}: {
-  activity: ActivitySummary
-  preview: TrackPreviewItem | undefined
-  pending: boolean
-}) {
-  const shape = useMemo(() => trackShapes([preview?.track_geojson]), [preview?.track_geojson])
-  return (
-    <span aria-hidden="true" className="flex h-7 w-9 shrink-0 items-center justify-center">
-      {shape ? (
-        <svg
-          viewBox={shape.viewBox}
-          className="h-full w-full overflow-visible stroke-accent-DEFAULT"
-          fill="none"
-          strokeWidth={1.75}
-          strokeLinejoin="round"
-          strokeLinecap="round"
-        >
-          <path d={shape.paths[0]} vectorEffect="non-scaling-stroke" />
-        </svg>
-      ) : (
-        !pending && (
-          <SportIcon
-            sport={activity.sport_type}
-            subType={activity.sub_type}
-            isElectric={activity.is_electric}
-            className="size-5.5 text-neutral-600 dark:text-neutral-400"
-          />
-        )
-      )}
-    </span>
   )
 }

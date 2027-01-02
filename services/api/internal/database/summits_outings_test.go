@@ -6,6 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
@@ -19,7 +22,8 @@ const (
 // list has as many activities as the entry has visits.
 func summitVisits(t *testing.T, db *DB, userID string, f SummitCollectionFilter) []SummitVisit {
 	t.Helper()
-	summits, err := db.GetSummitCollection(t.Context(), userID, f)
+	ctx := dbaccount.As(t.Context(), userID)
+	summits, err := db.GetSummitCollection(ctx, userID, f)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +32,7 @@ func summitVisits(t *testing.T, db *DB, userID string, f SummitCollectionFilter)
 		if s.OsmType != nil {
 			osmType = *s.OsmType
 		}
-		list, err := db.GetSummitActivities(t.Context(), userID, SummitActivitiesFilter{OSMType: osmType, OSMID: s.OsmID, Category: s.Category, Year: f.Year})
+		list, err := db.GetSummitActivities(ctx, userID, SummitActivitiesFilter{OSMType: osmType, OSMID: s.OsmID, Category: s.Category, Year: f.Year})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -172,6 +176,48 @@ func TestSummitCollectionEntries(t *testing.T) {
 	}
 }
 
+// The day of the first visit is the local one of its outing, and an entry without
+// any name is marked.
+func TestSummitFirstVisitDayAndName(t *testing.T) {
+	pool := testdb.Open(t)
+	db := strictDB(t)
+	seed := testdb.SeedRecordingGroups(t, pool)
+	first, later := seed.Activities["pair"], seed.Activities["repeat"]
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(t.Context(), sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const named, unnamed = int64(9000000021), int64(9000000022)
+	for _, activity := range []string{first, later} {
+		exec(`INSERT INTO activity_geo_tags (activity_id, category, name, osm_type, osm_id, ele_m)
+			VALUES ($1, 'summit', 'Named', 'N', $2, 2000), ($1, 'summit', '', 'N', $3, 1900)`, activity, named, unnamed)
+	}
+	exec(`UPDATE activities SET started_at = '2025-06-01 08:00Z', timezone = 'Europe/Berlin' WHERE id = $1`, later)
+	for _, tt := range []struct{ zone, want string }{
+		{"Pacific/Kiritimati", "2025-01-01"},
+		{"UTC+05:30", "2025-01-01"},
+		{"America/New_York", "2024-12-31"},
+		{"Not/AZone", "2024-12-31"},
+	} {
+		exec(`UPDATE activities SET started_at = '2024-12-31 20:00Z', timezone = $2 WHERE id = $1`, first, tt.zone)
+		found := 0
+		for _, s := range summitVisits(t, db, seed.UserID, SummitCollectionFilter{}) {
+			if *s.OsmID != named && *s.OsmID != unnamed {
+				continue
+			}
+			found++
+			if s.FirstVisitDay != tt.want || s.Unnamed != (*s.OsmID == unnamed) || s.Name == "" {
+				t.Errorf("%s: entry %+v, want the first visit on %s", tt.zone, s, tt.want)
+			}
+		}
+		if found != 2 {
+			t.Errorf("%s: %d entries, want 2", tt.zone, found)
+		}
+	}
+}
+
 // A visit belongs to the year in which the outing began, also if a leg reached the
 // summit after midnight.
 func TestSummitYearIsThatOfTheOuting(t *testing.T) {
@@ -231,4 +277,32 @@ func TestWorkoutsOfRecordingGroups(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("group dissolved", map[string][]string{"W1": {"pair", "repeat", "triathlon"}, "W2": {"pair second"}})
+}
+
+// The day outside the database is the one that statistics count an outing on.
+func TestOutingDayMatchesDatabase(t *testing.T) {
+	e := newVTEnv(t)
+	db := strictDB(t)
+	ctx := dbaccount.As(e.ctx, e.user)
+	at := []time.Time{time.Date(2025, 12, 31, 23, 30, 0, 0, time.UTC), time.Date(2026, 7, 1, 4, 30, 0, 0, time.UTC)}
+	for _, zone := range []string{"", "Europe/Vienna", "America/New_York", "CET", "EST", "HST", "+05:30", "UTC-08:00", "+15:00", "Not/AZone"} {
+		for _, startedAt := range at {
+			var id string
+			if err := e.pool.QueryRow(e.ctx, `INSERT INTO activities (user_id, sport_type, timezone, started_at, ended_at, file_hash)
+				VALUES ($1, 'hiking', $2, $3, $3, gen_random_uuid()::text) RETURNING id`, e.user, zone, startedAt).Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			var want string
+			if err := db.withOutingSnapshot(ctx, e.user, func(tx pgx.Tx, accountID string, cal OutingCalendar) error {
+				filter := cal.Apply(OutingFilter{})
+				return tx.QueryRow(ctx, `WITH `+CountedOutingsSQL(CountingTotals, filter)+`
+					SELECT to_char(outing_day, 'YYYY-MM-DD') FROM outings WHERE id = '`+id+`'`, filter.QueryArgs(accountID)...).Scan(&want)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if got := outingDay(startedAt, &zone); got != want {
+				t.Errorf("%q at %s: %s, want %s", zone, startedAt, got, want)
+			}
+		}
+	}
 }
