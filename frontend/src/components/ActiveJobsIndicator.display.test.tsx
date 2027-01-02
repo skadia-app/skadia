@@ -57,6 +57,9 @@ describe('active jobs popover', () => {
     ['komoot_import', 'running', '/imports?source=komoot&job=job-1'],
     ['strava_import', 'completed', '/imports?view=history'],
     ['komoot_import', 'failed', '/imports?view=history'],
+    ['garmin_import', 'cancelled', '/imports?view=history'],
+    ['strava_import', 'cancelled', '/imports?view=history'],
+    ['komoot_import', 'cancelled', '/imports?view=history'],
   ] as const)('leads from %s (%s) to its page and closes', async (job_type, status, page) => {
     mocks.jobs = [{ ...makeJob(status), id: 'job-1', job_type, user_id: 'viewer' }]
     mocks.isAnyActive = status === 'running'

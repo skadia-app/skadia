@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useClickOutside } from '@/hooks/useClickOutside'
-import { isImportJobTerminal } from '@/hooks/useImportJobPolling'
 import { useUser } from '@/providers/UserProvider'
 import { useTranslation } from 'react-i18next'
 import { useToast } from '@/lib/toast'
@@ -56,9 +55,9 @@ export function jobPage(
   if (job.job_type === 'garmin.fetch') return '/imports?source=garmin'
   const source = IMPORT_SOURCES[job.job_type]
   if (!source) return undefined
-  return isImportJobTerminal(job.status)
-    ? '/imports?view=history'
-    : `/imports?source=${source}&job=${encodeURIComponent(job.id)}`
+  return job.status === 'running'
+    ? `/imports?source=${source}&job=${encodeURIComponent(job.id)}`
+    : '/imports?view=history'
 }
 
 export function JobRow({ job, viewer, onOpen }: { job: ActiveJob; viewer: JobViewer; onOpen?: () => void }) {
