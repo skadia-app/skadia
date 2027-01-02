@@ -187,7 +187,7 @@ func executeFindGear(ctx context.Context, deps *Deps, userID string, raw json.Ra
 	limit := boundedLimit(args.Limit, 10, 20)
 	sql := `
 		SELECT id::text, name, type, scope, status, is_retired,
-		       total_distance_m, total_time_s, total_activities
+		       total_distance_m, total_time_s, total_activities, ` + workshop.ProposalStatusSQL("") + ` AS review_status
 		FROM gear
 		WHERE user_id = $1 AND ` + workshop.NotConvertedSQL + `
 		  AND name ILIKE $2
@@ -205,6 +205,7 @@ func executeFindGear(ctx context.Context, deps *Deps, userID string, raw json.Ra
 		if gear, err = collectToolRows(rows); err != nil {
 			return err
 		}
+		dropMissingProposal(gear)
 		_, err = nameEntryKinds(ctx, tx, userID, gear)
 		return err
 	}); err != nil {
@@ -244,4 +245,14 @@ func boundedLimit(value *int, fallback, max int) int {
 		return max
 	}
 	return *value
+}
+
+// dropMissingProposal leaves the mark of suggested gear only in rows
+// that have it.
+func dropMissingProposal(rows []map[string]any) {
+	for _, row := range rows {
+		if row["review_status"] == nil {
+			delete(row, "review_status")
+		}
+	}
 }

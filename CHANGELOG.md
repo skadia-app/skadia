@@ -10,6 +10,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - See what a private zone hides while you draw it. The editor shows your trips and leaves out the lines inside the zone under a light gray veil. The gap follows the zone when you move or resize it. Your other active zones are shown too, and you can switch off the trips.
 - Connected programs with permission to run free queries can use `describe_sql` to see the tables, columns and types available to their access, with units and usage notes.
+- Gear that was only suggested, for example from an uploaded receipt, is marked as open or declined when the chat assistant or a connected agent program lists or finds your gear. You can still find it there.
 - Ask in chat or from a connected agent program for the statistics of your gear and see which entries are whole bikes or shoes and which are parts. `get_gear_stats` counts both, and `find_gear` names the kind of each match, as `gear_list` already does.
 - In chat and in connected agent programs, each entry of the service history names the ID of the part, or of the bike for work on the bike itself. `gear_service_events` returns it as `component_id` or `gear_id`.
 - Ask in chat or from a connected agent program when maintenance is due and learn whether the date is fixed or an estimate. An estimate names the range of days, and a fixed date next to it stays visible. If days or rides are still missing for an estimate, the answer says how many.

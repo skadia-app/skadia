@@ -395,3 +395,30 @@ func TestMaintenanceMarksEnteredDates(t *testing.T) {
 		t.Error("tasks of the gear itself were paged")
 	}
 }
+
+// suggest adds equipment that the account never confirmed, next to an entry
+// it did.
+func (w *workshopReads) suggest(t *testing.T) {
+	t.Helper()
+	w.maintenanceExec(t, `INSERT INTO gear (user_id,name,type,scope,review_status) VALUES
+ ($1,'Fixture open','bike','bike','pending_review'),($1,'Fixture declined','bike','bike','rejected'),($1,'Fixture kept','bike','bike','confirmed')`, w.userID)
+}
+
+// Suggested gear can still be found and says that it is only a suggestion.
+func TestSuggestedGearIsMarked(t *testing.T) {
+	w := newGearReads(t)
+	w.suggest(t)
+	want := map[string]any{"Fixture Bike": nil, "Fixture kept": nil, "Fixture open": "pending_review", "Fixture declined": "rejected"}
+	for tool, args := range map[string]string{"gear_list": `{}`, "get_gear_stats": `{}`, "find_gear": `{"query":"fixture"}`} {
+		rows := w.read(t, tool, args)["gear"].([]any)
+		if len(rows) != len(want) {
+			t.Errorf("%s: %v", tool, rows)
+		}
+		for _, item := range rows {
+			row := item.(map[string]any)
+			if got, named := row["review_status"]; got != want[row["name"].(string)] || named != (got != nil) {
+				t.Errorf("%s: %v", tool, row)
+			}
+		}
+	}
+}

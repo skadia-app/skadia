@@ -365,7 +365,7 @@ func executeGetGearStats(ctx context.Context, deps *Deps, userID string, args js
 		rows, err := tx.Query(ctx, `
 			SELECT id::text, name, type, brand, model,
 			       ROUND((total_distance_m / 1000.0)::numeric, 0)::double precision AS total_distance_km,
-			       total_activities, status
+			       total_activities, status, `+workshop.ProposalStatusSQL("")+`
 			  FROM gear
 			 WHERE `+strings.Join(conditions, " AND ")+`
 			 ORDER BY total_distance_m DESC`, params...)
@@ -499,7 +499,7 @@ func executeGearList(ctx context.Context, deps *Deps, userID string, args json.R
 		rows, err := tx.Query(ctx, `
 			SELECT id::text, name, type, scope, brand, model, status, is_retired,
 			       ROUND((total_distance_m / 1000.0)::numeric, 1)::double precision AS total_distance_km,
-			       total_activities, total_time_s
+			       total_activities, total_time_s, `+workshop.ProposalStatusSQL("")+`
 			  FROM gear
 			 WHERE `+strings.Join(conditions, " AND ")+`
 			 ORDER BY total_distance_m DESC`, params...)
@@ -822,10 +822,11 @@ type gearStatRow struct {
 	TotalDistanceKM float64
 	TotalActivities int
 	Status          string
+	ReviewStatus    *string
 }
 
 func (r gearStatRow) mapValue() map[string]any {
-	return map[string]any{
+	return withProposal(map[string]any{
 		"id":                r.ID,
 		"name":              r.Name,
 		"type":              r.Type,
@@ -834,14 +835,21 @@ func (r gearStatRow) mapValue() map[string]any {
 		"total_distance_km": r.TotalDistanceKM,
 		"total_activities":  r.TotalActivities,
 		"status":            r.Status,
+	}, r.ReviewStatus)
+}
+
+func withProposal(row map[string]any, reviewStatus *string) map[string]any {
+	if reviewStatus != nil {
+		row["review_status"] = *reviewStatus
 	}
+	return row
 }
 
 func scanGearStatRows(rows pgx.Rows) ([]map[string]any, error) {
 	out := []map[string]any{}
 	for rows.Next() {
 		var row gearStatRow
-		if err := rows.Scan(&row.ID, &row.Name, &row.Type, &row.Brand, &row.Model, &row.TotalDistanceKM, &row.TotalActivities, &row.Status); err != nil {
+		if err := rows.Scan(&row.ID, &row.Name, &row.Type, &row.Brand, &row.Model, &row.TotalDistanceKM, &row.TotalActivities, &row.Status, &row.ReviewStatus); err != nil {
 			return nil, fmt.Errorf("scan gear stats: %w", err)
 		}
 		out = append(out, row.mapValue())
@@ -857,16 +865,16 @@ func scanGearListRows(rows pgx.Rows) ([]map[string]any, error) {
 	for rows.Next() {
 		var (
 			id, name, typeKey, scope, status string
-			brand, model                     *string
+			brand, model, reviewStatus       *string
 			isRetired                        bool
 			totalDistanceKM                  float64
 			totalActivities                  int
 			totalTimeS                       int64
 		)
-		if err := rows.Scan(&id, &name, &typeKey, &scope, &brand, &model, &status, &isRetired, &totalDistanceKM, &totalActivities, &totalTimeS); err != nil {
+		if err := rows.Scan(&id, &name, &typeKey, &scope, &brand, &model, &status, &isRetired, &totalDistanceKM, &totalActivities, &totalTimeS, &reviewStatus); err != nil {
 			return nil, fmt.Errorf("scan gear list: %w", err)
 		}
-		out = append(out, map[string]any{
+		out = append(out, withProposal(map[string]any{
 			"id":                id,
 			"name":              name,
 			"type":              typeKey,
@@ -878,7 +886,7 @@ func scanGearListRows(rows pgx.Rows) ([]map[string]any, error) {
 			"total_distance_km": totalDistanceKM,
 			"total_activities":  totalActivities,
 			"total_time_s":      totalTimeS,
-		})
+		}, reviewStatus))
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("scan gear list: %w", err)
