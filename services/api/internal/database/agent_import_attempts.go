@@ -93,7 +93,7 @@ func (db *DB) withImportOrigins(ctx context.Context, userID string, change func(
 // an access it only checks the account.
 func checkImportRightTx(ctx context.Context, tx pgx.Tx, userID, accessID string, right ImportRight) error {
 	var active bool
-	if err := tx.QueryRow(ctx, `SELECT is_active AND deleted_at IS NULL FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID).Scan(&active); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT is_active AND deleted_at IS NULL AND ($2 OR NOT must_change_password) FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID, accessID == "").Scan(&active); err != nil {
 		return fmt.Errorf("lock account for import: %w", err)
 	}
 	if !active {

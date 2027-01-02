@@ -15,8 +15,8 @@ import (
 // The largest content of a file, which can come packed. A FIT file stores a point
 // in far fewer bytes than the other formats.
 const (
-	maxUnpacked    = 100 << 20
-	maxUnpackedFIT = 25 << 20
+	MaxUnpacked    = 100 << 20
+	MaxUnpackedFIT = 25 << 20
 )
 
 // StoreFile keeps a FIT, GPX or TCX file for an access, which can then use it by
@@ -25,9 +25,9 @@ const (
 // importutil.ErrUnsupportedFormat, importdiag.ErrFileTooLarge,
 // database.ErrAgentFilesFull, database.ErrImportAccessEnded or says nothing about
 // the file.
-func StoreFile(ctx context.Context, db *database.DB, userID, accessID string, right func(format string) database.ImportRight, raw []byte) (*database.AgentFile, error) {
+func StoreFile(ctx context.Context, db *database.DB, userID, accessID string, right func(format string, size int) database.ImportRight, raw []byte) (*database.AgentFile, error) {
 	if bytes.HasPrefix(raw, []byte{0x1f, 0x8b}) {
-		content, err := importutil.DecompressGzip(raw, maxUnpacked)
+		content, err := importutil.DecompressGzip(raw, MaxUnpacked)
 		if errors.Is(err, importdiag.ErrFileTooLarge) {
 			return nil, err
 		}
@@ -38,12 +38,12 @@ func StoreFile(ctx context.Context, db *database.DB, userID, accessID string, ri
 	}
 	file := database.AgentFile{Hash: fmt.Sprintf("%x", sha256.Sum256(raw)), Format: detectFormat(raw), Content: raw}
 	switch {
-	case len(raw) > maxUnpacked, file.Format == "fit" && len(raw) > maxUnpackedFIT:
+	case len(raw) > MaxUnpacked, file.Format == "fit" && len(raw) > MaxUnpackedFIT:
 		return nil, importdiag.ErrFileTooLarge
 	case file.Format == "":
 		return nil, importutil.ErrUnsupportedFormat
 	}
 	var err error
-	file.ID, err = db.StoreAgentFile(ctx, userID, accessID, right(file.Format), file)
+	file.ID, err = db.StoreAgentFile(ctx, userID, accessID, right(file.Format, len(raw)), file)
 	return &file, err
 }

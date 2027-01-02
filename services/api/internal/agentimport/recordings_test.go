@@ -199,7 +199,7 @@ func TestUnusableFiles(t *testing.T) {
 	settings.Type, settings.TimeCreated = typedef.FileWorkout, morning
 	var long strings.Builder
 	long.WriteString("<trk><trkseg>")
-	for i := range maxPoints + 1 {
+	for i := range MaxRecordingPoints + 1 {
 		fmt.Fprintf(&long, `<trkpt lat="1" lon="2"><time>%s</time></trkpt>`, morning.Add(time.Duration(i)*time.Second).Format(time.RFC3339))
 	}
 	long.WriteString("</trkseg></trk>")
@@ -230,12 +230,12 @@ func TestUnusableFiles(t *testing.T) {
 		t.Errorf("good file: %+v, %d activities", got, e.activities())
 	}
 	// The header of a FIT file is enough to recognize it.
-	large := append([]byte("\x0e\x20\x00\x00\x00\x00\x00\x00.FIT"), make([]byte, maxUnpackedFIT)...)
-	if _, err := StoreFile(e.ctx, e.db, e.user, e.access, func(string) database.ImportRight { return nil }, large); !errors.Is(err, importdiag.ErrFileTooLarge) {
+	large := append([]byte("\x0e\x20\x00\x00\x00\x00\x00\x00.FIT"), make([]byte, MaxUnpackedFIT)...)
+	if _, err := StoreFile(e.ctx, e.db, e.user, e.access, func(string, int) database.ImportRight { return nil }, large); !errors.Is(err, importdiag.ErrFileTooLarge) {
 		t.Errorf("large FIT file: %v", err)
 	}
 	for _, content := range [][]byte{nil, []byte("text"), {0x1f, 0x8b, 1, 2}, []byte("<!-- <gpx> --><kml/>")} {
-		if _, err := StoreFile(e.ctx, e.db, e.user, e.access, func(string) database.ImportRight { return nil }, content); !errors.Is(err, importutil.ErrUnsupportedFormat) {
+		if _, err := StoreFile(e.ctx, e.db, e.user, e.access, func(string, int) database.ImportRight { return nil }, content); !errors.Is(err, importutil.ErrUnsupportedFormat) {
 			t.Errorf("%q was stored: %v", content, err)
 		}
 	}

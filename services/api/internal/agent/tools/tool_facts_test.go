@@ -225,6 +225,9 @@ func outsideText(tool *Tool) string {
 }
 
 func rightsText(rights ToolRights) string {
+	if rights.Upload {
+		return "upload for enabled imports"
+	}
 	var out []string
 	for _, area := range rights.Areas {
 		out = append(out, string(area))

@@ -99,6 +99,7 @@ geo
 capabilities
   get_agent_capability_manifest | read | chat | public | none | - | - | -
   get_change_status | read | external | public | none | - | - | -
+  prepare_file_upload | read | external | upload for enabled imports | none | - | - | -
 
 other
   describe_sql | read | external | sql | none | - | - | -

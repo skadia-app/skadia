@@ -421,7 +421,12 @@ func externalSettings(ctx context.Context, db *database.DB, userID, id string) (
 	if err != nil {
 		return nil, err
 	}
-	return &AccessSettings{ReadScopes: storedScopes(stored.ReadScopes), WriteScopes: storedScopes(stored.WriteScopes)}, nil
+	settings := externalAccessSettings(stored)
+	return &settings, nil
+}
+
+func externalAccessSettings(stored *database.ExternalAccess) AccessSettings {
+	return AccessSettings{ReadScopes: storedScopes(stored.ReadScopes), WriteScopes: storedScopes(stored.WriteScopes)}
 }
 
 func storedScopes(names []string) []ReadScope {

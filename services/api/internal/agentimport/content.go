@@ -45,9 +45,9 @@ func detectFormat(content []byte) string {
 func holdsTooMuch(format string, content []byte) bool {
 	switch format {
 	case "gpx":
-		return countElements(content, "trkpt", maxPoints+1) > maxPoints
+		return countElements(content, "trkpt", MaxRecordingPoints+1) > MaxRecordingPoints
 	case "tcx":
-		return countElements(content, "Trackpoint", maxPoints+1) > maxPoints
+		return countElements(content, "Trackpoint", MaxRecordingPoints+1) > MaxRecordingPoints
 	}
 	return fitHoldsTooMuch(content)
 }
@@ -104,7 +104,7 @@ func fitHoldsTooMuch(content []byte) bool {
 				starts[start]++
 				shared = max(shared, starts[start])
 			}
-			if points*shared > maxPoints || all > 10*maxPoints {
+			if points*shared > MaxRecordingPoints || all > 10*MaxRecordingPoints {
 				return tooMuch
 			}
 		}

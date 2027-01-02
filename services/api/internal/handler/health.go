@@ -72,6 +72,7 @@ type Handler struct {
 	// ExternalAgents answers programs outside of Skadia that read with the
 	// key of an external access.
 	ExternalAgents http.Handler
+	uploadPlaces   uploadPlaces
 
 	// Segregated publisher interfaces. Production wires all six fields to the
 	// same *event.Publisher; tests can substitute a FakeInvalidator (or other

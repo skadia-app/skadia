@@ -50,6 +50,7 @@ func wireAgent(h *handler.Handler, cfg *config.Config) {
 		Audit:              agent.NewAuditWriter(db),
 		Confirm:            confirmMgr,
 		Access:             agent.StoredAccess(db),
+		PrepareUpload:      h.PrepareUpload(cfg.JWTSecretBytes),
 	}
 	gateway := agenttools.NewGateway(toolRegistry, toolDeps)
 	chatTrustStore := agent.NewPostgresTrustStore(db)

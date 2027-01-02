@@ -247,7 +247,8 @@ type Deps struct {
 	CapabilityProvider func(context.Context) capabilities.Capabilities
 	// ApprovalPage returns the address at which the user approves the changes
 	// of programs, or nothing if the installation does not know its own.
-	ApprovalPage func() string
+	ApprovalPage  func() string
+	PrepareUpload func(context.Context, string) (any, error)
 }
 
 type RouteGoalSuggester func(ctx context.Context, userID string, req RouteGoalSuggestionRequest) (RouteGoalSuggestionResponse, error)
@@ -304,6 +305,7 @@ func RegisterAll(reg *Registry) {
 	RegisterRulePreviewTools(reg)
 	reg.Register(AgentCapabilityManifestTool(reg))
 	reg.Register(GetChangeStatusTool())
+	reg.Register(prepareFileUploadTool())
 }
 
 func (r *Registry) Register(t *Tool) {

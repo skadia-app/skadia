@@ -625,6 +625,7 @@ required      POST   /api/v1/lifts/recalculate-all
 required      POST   /api/v1/map-layers/user/
 required      POST   /api/v1/map-layers/user/sort
 required      POST   /api/v1/mcp
+required      POST   /api/v1/mcp/files
 required      POST   /api/v1/notifications/read-all
 required      POST   /api/v1/notifications/{id}/read
 required      POST   /api/v1/privacy-zones

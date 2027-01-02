@@ -45,9 +45,9 @@ const (
 	settlingAfterStop = 30 * time.Second // to store what an ended run has done
 )
 
-// maxPoints is the most points of a recording, more than two days with one in
+// MaxRecordingPoints is the most points of a recording, more than two days with one in
 // every second. An import holds several kilobytes for each of them in memory.
-const maxPoints = 200_000
+const MaxRecordingPoints = 200_000
 
 // Recordings imports the recordings that external programs handed over.
 type Recordings struct {
@@ -305,7 +305,7 @@ func (i Recordings) read(ctx context.Context, file *database.AgentFile, name str
 		}
 		points += len(data.Streams)
 	}
-	if points > maxPoints {
+	if points > MaxRecordingPoints {
 		return nil, &fileError{FailureTooLarge}
 	}
 	if start, _ := importer.RecordingPeriod(sessions); start.IsZero() {

@@ -18,6 +18,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
+	"github.com/skadia-app/skadia/services/api/internal/handler"
 )
 
 // accessServer is the whole router on a database in one of the account modes.
@@ -421,10 +422,18 @@ func TestExternalAccessKeyOpensOneRoute(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer "+key)
 		w := httptest.NewRecorder()
 		s.router.ServeHTTP(w, req)
-		if fields[1]+" "+fields[2] == "POST /api/v1/mcp" {
+		switch fields[1] + " " + fields[2] {
+		case "POST /api/v1/mcp":
 			// This server has no tools; the answer comes from the handler.
 			if opened++; w.Code != http.StatusServiceUnavailable {
 				t.Errorf("the route for agents: %d %s", w.Code, w.Body)
+			}
+			continue
+		case "POST " + handler.AgentUploadPath:
+			// Only a separate upload token can open this route.
+			var problem struct{ Error string }
+			if w.Code != http.StatusUnauthorized || json.Unmarshal(w.Body.Bytes(), &problem) != nil || problem.Error != "invalid_upload_token" {
+				t.Errorf("upload with an access key: %d %s", w.Code, w.Body)
 			}
 			continue
 		}

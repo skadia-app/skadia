@@ -38,6 +38,7 @@ type ExternalAccess struct {
 	// UpdatedAt changes with every stored change of the access.
 	UpdatedAt    time.Time
 	Status       string // "active" | "expired" | "revoked"
+	KeyID        string `json:"-"`
 	KeyPrefix    string
 	CreatedAt    time.Time
 	KeyCreatedAt *time.Time
@@ -83,7 +84,7 @@ func ExternalAccessTx(ctx context.Context, tx pgx.Tx, userID, accessID string) (
 func externalAccessesTx(ctx context.Context, tx pgx.Tx, userID string, accessID *string) ([]ExternalAccess, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT a.id::text, a.name, a.read_scopes, a.write_scopes, a.updated_at, a.created_at, COALESCE(k.key_prefix, ''), k.created_at,
-		       k.expires_at, k.revoked_at, k.last_used_at, k.id IS NULL
+		       k.expires_at, k.revoked_at, k.last_used_at, COALESCE(k.id::text, '')
 		  FROM agent_accesses a
 		  LEFT JOIN LATERAL (
 		       SELECT * FROM user_api_keys
@@ -100,13 +101,13 @@ func externalAccessesTx(ctx context.Context, tx pgx.Tx, userID string, accessID 
 		var access ExternalAccess
 		var scopes, writeScopes []byte
 		var revokedAt *time.Time
-		var withoutKey bool
+
 		if err := row.Scan(&access.ID, &access.Name, &scopes, &writeScopes, &access.UpdatedAt, &access.CreatedAt, &access.KeyPrefix, &access.KeyCreatedAt,
-			&access.ExpiresAt, &revokedAt, &access.LastUsedAt, &withoutKey); err != nil {
+			&access.ExpiresAt, &revokedAt, &access.LastUsedAt, &access.KeyID); err != nil {
 			return access, err
 		}
 		access.Status = computeAPIKeyStatus(access.ExpiresAt, revokedAt, now)
-		if withoutKey {
+		if access.KeyID == "" {
 			access.Status = "revoked"
 		}
 		var err error

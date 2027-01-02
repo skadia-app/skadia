@@ -51,17 +51,17 @@ func TestHoldsTooMuch(t *testing.T) {
 		content      []byte
 		want         bool
 	}{
-		{"GPX", "gpx", []byte(strings.Repeat("<trkpt lat='1'></trkpt>", maxPoints)), false},
-		{"longer GPX", "gpx", []byte(strings.Repeat("<trkpt\nlat='1'></trkpt>", maxPoints+1)), true},
-		{"longer GPX with a prefix", "gpx", []byte(strings.Repeat("<g:trkpt/>", maxPoints+1)), true},
-		{"other elements", "gpx", []byte(strings.Repeat("<trkptx/><wpt/>", maxPoints+1)), false},
-		{"longer TCX", "tcx", []byte(strings.Repeat("<Trackpoint>", maxPoints+1)), true},
-		{"FIT", "fit", fit(20, maxPoints), false},
-		{"longer FIT", "fit", fit(20, maxPoints+1), true},
-		{"other messages", "fit", fit(19, maxPoints+1), false},
-		{"too many other messages", "fit", fit(19, 10*maxPoints+1), true},
-		{"sessions one after another", "fit", sessions(maxPoints/2, 1, 2, 3), false},
-		{"sessions that begin together", "fit", sessions(maxPoints/2, 1, 2, 2, 2), true},
+		{"GPX", "gpx", []byte(strings.Repeat("<trkpt lat='1'></trkpt>", MaxRecordingPoints)), false},
+		{"longer GPX", "gpx", []byte(strings.Repeat("<trkpt\nlat='1'></trkpt>", MaxRecordingPoints+1)), true},
+		{"longer GPX with a prefix", "gpx", []byte(strings.Repeat("<g:trkpt/>", MaxRecordingPoints+1)), true},
+		{"other elements", "gpx", []byte(strings.Repeat("<trkptx/><wpt/>", MaxRecordingPoints+1)), false},
+		{"longer TCX", "tcx", []byte(strings.Repeat("<Trackpoint>", MaxRecordingPoints+1)), true},
+		{"FIT", "fit", fit(20, MaxRecordingPoints), false},
+		{"longer FIT", "fit", fit(20, MaxRecordingPoints+1), true},
+		{"other messages", "fit", fit(19, MaxRecordingPoints+1), false},
+		{"too many other messages", "fit", fit(19, 10*MaxRecordingPoints+1), true},
+		{"sessions one after another", "fit", sessions(MaxRecordingPoints/2, 1, 2, 3), false},
+		{"sessions that begin together", "fit", sessions(MaxRecordingPoints/2, 1, 2, 2, 2), true},
 		{"damaged FIT", "fit", []byte("\x0e\x20\x00\x00\xff\x00\x00\x00.FIT\x00\x00\x41"), false},
 	} {
 		if got := holdsTooMuch(c.format, c.content); got != c.want {

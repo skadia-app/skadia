@@ -84,7 +84,7 @@ func (h *Handler) ServeExternalAgents(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusServiceUnavailable, "Service Unavailable", "external agents are not set up", r.URL.Path)
 		return
 	}
-	h.ExternalAgents.ServeHTTP(w, r)
+	h.ExternalAgents.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), uploadURLKey{}, h.uploadURL(r))))
 }
 
 // requireAgentSettingsUser returns the user of a settings request within the

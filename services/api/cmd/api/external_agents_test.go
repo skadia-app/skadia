@@ -98,9 +98,10 @@ func (s *agentServer) instance(keys bool) http.Handler {
 }
 
 type agentReply struct {
-	status int
-	raw    string
-	Result struct {
+	status       int
+	raw          string
+	cacheControl string
+	Result       struct {
 		Tools   []struct{ Name string }
 		Content []struct{ Text string }
 		IsError bool
@@ -139,7 +140,10 @@ func (s *agentServer) send(ctx context.Context, router http.Handler, credential,
 	}
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
-	got.status, got.raw = w.Code, w.Body.String()
+	res := w.Result()
+	_ = res.Body.Close()
+	got.status, got.raw = res.StatusCode, w.Body.String()
+	got.cacheControl = res.Header.Get("Cache-Control")
 	_ = json.Unmarshal(w.Body.Bytes(), &got)
 	return got
 }

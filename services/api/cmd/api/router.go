@@ -120,6 +120,10 @@ func mountAPIRoutes(
 	// Internal routes (no JWT auth — service-to-service only, network-level access control)
 	mountInternalRoutes(r, authRL, h)
 
+	if !cfg.DevAuth {
+		r.With(middleware.FileUploadOnly(cfg.JWTSecretBytes), middleware.DatabaseIdentity).Post(handler.AgentUploadPath, h.ReceiveAgentFile)
+	}
+
 	// Protected routes
 	r.Group(func(r chi.Router) {
 		if cfg.DevAuth {
@@ -160,7 +164,9 @@ func mountAPIRoutes(
 			r.Mount("/agent", h.AgentRoutes())
 			if !cfg.DevAuth {
 				// Without a sign-in there are no keys that name an access.
-				r.Post("/mcp", h.ServeExternalAgents)
+				// The protocol handler sets a cache policy even on JSON
+				// responses, which can contain an upload token.
+				r.With(httpcache.EnforceNoStore).Post("/mcp", h.ServeExternalAgents)
 			}
 			// The areas this server provides and the caller's area requests,
 			// for every signed-in user; not in the API key policy (session
