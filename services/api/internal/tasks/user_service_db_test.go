@@ -574,8 +574,9 @@ func TestUserService_RunNowAndAdminRules(t *testing.T) {
 	if _, err := a.AdminRunNow(ctx, s.ID, ""); errCode(err) != ErrCodeUserScope {
 		t.Fatalf("admin run now = %v", err)
 	}
-	wantCode(t, "owner run now on a disabled schedule", func() error { _, err := a.UserRunNow(ctx, u, s.ID); return err }(),
-		ErrCodeDisabled, http.StatusConflict)
+	if res, err := a.UserRunNow(ctx, u, s.ID); err != nil || res.Status != StatusRequested {
+		t.Fatalf("owner run now while disabled = %+v %v", res, err)
+	}
 
 	list, err := a.ListSchedules(ctx, ScopeUser)
 	if err != nil {

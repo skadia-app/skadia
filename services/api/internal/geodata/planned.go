@@ -318,9 +318,11 @@ func ListPlannedChanges(ctx context.Context, q Querier, areas []Area) (map[strin
 func listPlannedChanges(ctx context.Context, q Querier, id string) ([]PlannedChange, error) {
 	rows, err := q.Query(ctx, `
 		SELECT id::text, run_at, timezone, params
-		  FROM task_schedules
+		  FROM task_schedules s
 		 WHERE task_key = $1 AND scope = $2 AND builtin_key IS NULL AND kind = $3
-		   AND enabled AND NOT retired AND run_at IS NOT NULL
+		   AND NOT retired AND run_at IS NOT NULL
+		   AND (enabled OR disabled_run_requested_at IS NOT NULL OR EXISTS (
+		        SELECT 1 FROM background_jobs j WHERE j.schedule_id = s.id AND j.status = 'running'))
 		   AND ($4 = '' OR params->>'area_id' = $4)
 		 ORDER BY run_at, id`, ChangeAreaKey, tasks.ScopeSystem, tasks.KindOnce, id)
 	if err != nil {
@@ -353,18 +355,18 @@ func listPlannedChanges(ctx context.Context, q Querier, id string) ([]PlannedCha
 // applies the change and notifies; deleting the row would not stop it).
 // ErrPlannedChangeNotFound for an id that is not a schedule of
 // geodata.change_area created by an admin (a schedule of another task is
-// never touched), or one that is disabled or retired: a change that ran
+// never touched), or one without a pending change: a change that ran
 // stays in the history.
 func DiscardPlannedChange(ctx context.Context, db DB, id string) error {
 	if _, err := uuid.Parse(id); err != nil {
 		return ErrPlannedChangeNotFound
 	}
 	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
-		var enabled, retired bool
+		var pending, retired bool
 		err := tx.QueryRow(ctx, `
-			SELECT enabled, retired FROM task_schedules
+			SELECT enabled OR disabled_run_requested_at IS NOT NULL, retired FROM task_schedules
 			 WHERE id = $1::uuid AND task_key = $2 AND scope = $3 AND builtin_key IS NULL
-			   FOR UPDATE`, id, ChangeAreaKey, tasks.ScopeSystem).Scan(&enabled, &retired)
+			   FOR UPDATE`, id, ChangeAreaKey, tasks.ScopeSystem).Scan(&pending, &retired)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrPlannedChangeNotFound
 		}
@@ -378,7 +380,7 @@ func DiscardPlannedChange(ctx context.Context, db DB, id string) error {
 		if running != nil {
 			return ErrPlannedChangeRunning
 		}
-		if !enabled || retired {
+		if !pending || retired {
 			return ErrPlannedChangeNotFound
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM task_schedules WHERE id = $1::uuid`, id); err != nil {

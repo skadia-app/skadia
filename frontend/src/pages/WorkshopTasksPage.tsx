@@ -53,7 +53,13 @@ import {
   runDisplayStatus,
   scheduleDisplayStatus,
 } from '@/lib/taskLabels'
-import { browserTimeZone, pendingRunNowStatus, type RunNowSnapshot, type ScheduleFrequency } from '@/lib/taskSchedule'
+import {
+  browserTimeZone,
+  canRunNow,
+  pendingRunNowStatus,
+  type RunNowSnapshot,
+  type ScheduleFrequency,
+} from '@/lib/taskSchedule'
 import { fmtDate } from '@/lib/format'
 
 /** Query key prefix of the user's own runs. */
@@ -212,7 +218,7 @@ function ScheduleItem({
               type="button"
               className={secondaryButtonClass}
               onClick={() => onRunNow(schedule)}
-              disabled={!schedule.enabled || taskOff || runNowPending}
+              disabled={!canRunNow(schedule, task) || runNowPending}
               aria-label={t('tasks.actions.runNowFor', { name })}
             >
               {runNowPending && <Spinner className="mr-1 inline h-3 w-3" />}
@@ -503,7 +509,7 @@ export default function WorkshopTasksPage() {
       pollInterval(
         (query.state.data ?? []).some(s => s.running_job_id),
         query.state.status === 'error',
-      ),
+      ) || (query.state.data?.some(s => s.run_now_pending) ? 15_000 : false),
   })
   const runsQuery = useInfiniteQuery({
     queryKey: runsKey,

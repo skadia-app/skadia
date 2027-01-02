@@ -186,6 +186,9 @@ func TestPlannedChange_ListLeavesOutOtherSchedules(t *testing.T) {
 	ins(true, false, ChangeAreaKey, `{"area_id":"plan-c","area_created_at":"`+created+`","add_features":"x"}`)     // broken shape
 	edited := ins(true, false, ChangeAreaKey, `{"area_id":"plan-c","area_created_at":"`+created+`","add_features":["teleport"]}`)
 
+	if _, err := h.tx.Exec(ctx, `UPDATE task_schedules SET enabled=false, disabled_run_requested_at=now() WHERE id=$1::uuid`, edited); err != nil {
+		t.Fatal(err)
+	}
 	got, err := ListPlannedChanges(ctx, h.tx, []Area{a})
 	if err != nil {
 		t.Fatal(err)

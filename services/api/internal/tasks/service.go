@@ -59,6 +59,8 @@ type Schedule struct {
 	Params              json.RawMessage `json:"params"`
 	Timing              Timing          `json:"timing"`
 	Enabled             bool            `json:"enabled"`
+	RunNowAllowed       bool            `json:"run_now_allowed"`
+	RunNowPending       bool            `json:"run_now_pending"`
 	NextRunAt           *time.Time      `json:"next_run_at"`
 	LastRunAt           *time.Time      `json:"last_run_at"`
 	LastStatus          *string         `json:"last_status"`
@@ -315,6 +317,9 @@ func (e *Engine) toSchedule(s scheduleRow) Schedule {
 		LastStatus: s.LastStatus, LastError: s.LastError, LastJobID: s.LastJobID,
 		ConsecutiveFailures: s.ConsecutiveFailures, RunningJobID: s.RunningJobID,
 		RerunRequested: s.RerunRequested, Interactive: s.Interactive,
+		RunNowAllowed: s.checkRequest(directRunNow) == nil,
+		RunNowPending: s.DisabledRunRequestedAt != nil || (s.Enabled && s.IgnoreWindowOnce &&
+			(s.RerunRequested || (s.NextTrigger != nil && *s.NextTrigger == TriggerManual))),
 	}
 	if len(out.Params) == 0 {
 		out.Params = json.RawMessage("{}")
@@ -571,7 +576,7 @@ func (e *Engine) PatchSchedule(ctx context.Context, id string, in PatchScheduleI
 		}
 	}
 
-	label, params, timing, enabled := s.Label, s.Params, s.Timing, s.Enabled
+	label, params, timing := s.Label, s.Params, s.Timing
 	timingChanged := false
 	if in.Label != nil {
 		if strings.TrimSpace(*in.Label) == "" {
@@ -605,41 +610,43 @@ func (e *Engine) PatchSchedule(ctx context.Context, id string, in PatchScheduleI
 		timingChanged = !sameTiming(n, s.Timing)
 		timing = n
 	}
-	if in.Enabled != nil {
-		enabled = *in.Enabled
-	}
-	st, err := planPatch(s, timing, enabled, timingChanged, running != nil, now)
+	st, err := planPatch(s, timing, in.Enabled, timingChanged, running != nil, now)
 	if err != nil {
 		return Schedule{}, err
 	}
-	if err := writePatch(ctx, tx, s.ID, label, params, timing, st); err != nil {
-		return Schedule{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return Schedule{}, err
-	}
-	e.Poke()
-	return e.GetSchedule(ctx, id)
+	return e.writePatch(ctx, tx, s.ID, label, params, timing, st)
 }
 
 // patchedState is the due state of a schedule after a PATCH.
 type patchedState struct {
-	enabled      bool
-	next         *time.Time
-	nextTrigger  *string
-	rerun        bool
-	retryAttempt int
+	cancelRequest bool
+	enabled       bool
+	next          *time.Time
+	nextTrigger   *string
+	rerun         bool
+	retryAttempt  int
 }
 
 // planPatch computes the due state of schedule s after a PATCH that leaves
 // it with timing and enabled (§4.5 enable / disable). active says whether a
 // run of it is running: completion then computes the next time.
-func planPatch(s scheduleRow, timing Timing, enabled, timingChanged, active bool, now time.Time) (patchedState, error) {
+func planPatch(s scheduleRow, timing Timing, switchTo *bool, timingChanged, active bool, now time.Time) (patchedState, error) {
+	enabled := s.Enabled
+	if switchTo != nil {
+		enabled = *switchTo
+	}
 	st := patchedState{enabled: enabled, next: s.NextRunAt, nextTrigger: s.NextTrigger, rerun: s.RerunRequested,
 		retryAttempt: s.RetryAttempt}
 	becameEnabled := enabled && !s.Enabled
+	// A pending request takes precedence over the date, but changing or
+	// enabling a once schedule must still validate its date.
+	if !active && enabled && timing.Kind == KindOnce && (becameEnabled || timingChanged) &&
+		(timing.RunAt == nil || !timing.RunAt.After(now)) {
+		return st, invalid(ErrCodeOncePast, "run_at lies in the past")
+	}
 	switch {
 	case !enabled:
+		st.cancelRequest = switchTo != nil
 		st.next, st.nextTrigger, st.rerun = nil, nil, false
 	case active:
 		// Completion computes the next time from the (new) timing.
@@ -652,11 +659,6 @@ func planPatch(s scheduleRow, timing Timing, enabled, timingChanged, active bool
 			}
 			st.next = &n
 		case KindOnce:
-			if timing.RunAt == nil || !timing.RunAt.After(now) {
-				if becameEnabled || timingChanged {
-					return st, invalid(ErrCodeOncePast, "run_at lies in the past")
-				}
-			}
 			st.next = timing.RunAt
 		case KindEvent:
 			if s.PendingEvent != nil {
@@ -686,19 +688,25 @@ func planPatch(s scheduleRow, timing Timing, enabled, timingChanged, active bool
 // writePatch stores a patched schedule. Disabling a user-scope schedule
 // drops a pending event payload, so that it cannot fire after the schedule
 // is enabled again.
-func writePatch(ctx context.Context, tx pgx.Tx, id string, label *string, params []byte, timing Timing, st patchedState) error {
-	args := append([]any{id, label, params, st.enabled, st.next, st.nextTrigger, st.rerun, st.retryAttempt}, timingArgs(timing)...)
+func (e *Engine) writePatch(ctx context.Context, tx pgx.Tx, id string, label *string, params []byte, timing Timing, st patchedState) (Schedule, error) {
+	args := append([]any{id, label, params, st.enabled, st.next, st.nextTrigger, st.rerun, st.retryAttempt, st.cancelRequest}, timingArgs(timing)...)
 	if _, err := tx.Exec(ctx, `
 		UPDATE task_schedules
 		   SET label = $2, params = $3::jsonb, enabled = $4, next_run_at = $5, next_trigger = $6,
-		       rerun_requested = $7, retry_attempt = $8, `+timingSetClause(9)+`,
+		       rerun_requested = $7, retry_attempt = $8, `+timingSetClause(10)+`,
 		       ignore_window_once = CASE WHEN $4 THEN ignore_window_once ELSE false END,
+		       disabled_run_requested_at = CASE WHEN $9 THEN NULL ELSE disabled_run_requested_at END,
+		       requested_by = CASE WHEN $9 THEN NULL ELSE requested_by END,
 		       pending_event = CASE WHEN NOT $4 AND scope = 'user' THEN NULL ELSE pending_event END,
 		       updated_at = now()
 		 WHERE id = $1::uuid`, args...); err != nil {
-		return fmt.Errorf("update schedule: %w", err)
+		return Schedule{}, fmt.Errorf("update schedule: %w", err)
 	}
-	return nil
+	if err := tx.Commit(ctx); err != nil {
+		return Schedule{}, err
+	}
+	e.Poke()
+	return e.GetSchedule(ctx, id)
 }
 
 // DeleteSchedule deletes an admin-created system schedule.

@@ -335,7 +335,14 @@ func TestTasksUserDB_Limits(t *testing.T) {
 		t.Fatalf("disable: %d %s", rec.Code, rec.Body.String())
 	}
 	rec = doTasksUser(t, h, http.MethodPost, "/api/v1/task-schedules/"+weekly.ID+"/run-now", "")
-	wantTasksUserError(t, "run-now disabled", rec, http.StatusConflict, tasks.ErrCodeDisabled)
+	wantTasksUserError(t, "run-now too soon while disabled", rec, http.StatusTooManyRequests, tasks.ErrCodeTooSoon)
+	if _, err := env.pool.Exec(ctx, `UPDATE task_schedules SET last_run_at = NULL WHERE id = $1::uuid`, weekly.ID); err != nil {
+		t.Fatal(err)
+	}
+	rec = doTasksUser(t, h, http.MethodPost, "/api/v1/task-schedules/"+weekly.ID+"/run-now", "")
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("run-now disabled: %d %s", rec.Code, rec.Body.String())
+	}
 }
 
 // The preview reads a calendar timing without a zone in the caller's zone.

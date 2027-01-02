@@ -3,6 +3,8 @@ import type { TaskDefinition, TaskSchedule } from '@/api/tasks'
 import {
   buildSchedulePatch,
   buildTiming,
+  canRunNow,
+  pendingRunNowStatus,
   defaultScheduleForm,
   formFromTiming,
   frequencyKind,
@@ -446,5 +448,25 @@ describe('minimum rhythm of user schedules', () => {
     expect(buildSchedulePatch(s, task(), { form, enabled: true, params: {} }, 'UTC', { minIntervalS: WEEK_S })).toEqual(
       { ok: false, errors: ['belowMinInterval'] },
     )
+  })
+})
+
+describe('Run now availability', () => {
+  it('uses the server decision and falls back to the switch on older servers', () => {
+    expect(canRunNow(schedule(), task())).toBe(true)
+    expect(canRunNow(schedule({ enabled: false }), task())).toBe(false)
+    const off = schedule({ enabled: false, run_now_allowed: true })
+    expect(canRunNow(off, task())).toBe(true)
+    expect(canRunNow(off, task({ enabled: false }))).toBe(false)
+    expect(canRunNow(schedule({ run_now_allowed: false }), task())).toBe(false)
+  })
+
+  it('prefers the server queue over the local request', () => {
+    const hint = { status: 'requested' as const, runningJobId: null, lastRunAt: null }
+    expect(pendingRunNowStatus(hint, schedule())).toBe('requested')
+    expect(pendingRunNowStatus(hint, schedule({ run_now_pending: false }))).toBeUndefined()
+    const queued = schedule({ running_job_id: 'running', run_now_pending: true })
+    expect(pendingRunNowStatus(undefined, queued)).toBe('queued_after_current')
+    expect(canRunNow(queued, task())).toBe(false)
   })
 })

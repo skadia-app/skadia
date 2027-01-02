@@ -40,6 +40,10 @@ func TestDeleteExpiredOnceSchedules(t *testing.T) {
 		return id
 	}
 	oldOnce := insert("once", false, 40, false)
+	waiting := insert("once", false, 40, false)
+	if _, err := pool.Exec(ctx, `UPDATE task_schedules SET disabled_run_requested_at = updated_at WHERE id = $1`, waiting); err != nil {
+		t.Fatal(err)
+	}
 	recentOnce := insert("once", false, 5, false)
 	enabledOnce := insert("once", true, 40, false)
 	oldInterval := insert("interval", false, 40, false)
@@ -62,6 +66,7 @@ func TestDeleteExpiredOnceSchedules(t *testing.T) {
 	}
 	for id, wantExists := range map[string]bool{
 		oldOnce:     false,
+		waiting:     true,
 		recentOnce:  true,
 		enabledOnce: true,
 		oldInterval: true,

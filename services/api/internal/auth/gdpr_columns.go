@@ -75,7 +75,7 @@ var ExportDenyColumns = map[string][]string{
 	"activity_lift_candidates": {"meters_due_at"},
 	// Engine bookkeeping that refers to server-side state (runs, admins,
 	// built-in keys) rather than to what the user configured.
-	"task_schedules": {"requested_by", "last_job_id", "pending_event", "builtin_key", "retired", "last_rule_triggered_at"},
+	"task_schedules": {"requested_by", "last_job_id", "pending_event", "builtin_key", "retired", "last_rule_triggered_at", "disabled_run_requested_at"},
 	// The deciding admin is another user of the source server.
 	"geo_area_requests": {"decided_by"},
 }

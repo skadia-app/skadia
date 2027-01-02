@@ -39,11 +39,11 @@ func TestService_ScheduleLifecycle(t *testing.T) {
 	if err != nil || s.Enabled || s.NextRunAt != nil {
 		t.Fatalf("disable = %+v %v", s, err)
 	}
-	if te, ok := AsError(func() error { _, err := a.AdminRunNow(ctx, s.ID, ""); return err }()); !ok || te.Code != ErrCodeDisabled {
-		t.Fatalf("run-now disabled = %v", te)
+	if res, err := a.AdminRunNow(ctx, s.ID, ""); err != nil || res.Status != StatusRequested {
+		t.Fatalf("run-now disabled = %+v %v", res, err)
 	}
 	s, err = a.PatchSchedule(ctx, s.ID, PatchScheduleInput{Enabled: &tr})
-	if err != nil || !s.Enabled || s.NextRunAt == nil || s.NextRunAt.Before(time.Now()) {
+	if err != nil || !s.Enabled || s.NextRunAt == nil || s.NextRunAt.After(time.Now()) {
 		t.Fatalf("enable = %+v %v", s, err)
 	}
 	past := time.Now().Add(-time.Hour)

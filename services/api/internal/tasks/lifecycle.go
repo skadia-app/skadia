@@ -77,14 +77,12 @@ func (e *Engine) seedBuiltin(ctx context.Context, def *Definition, b *BuiltinSch
 				n = t
 			}
 		}
-		if _, err := tx.Exec(ctx, `UPDATE task_schedules SET enabled = true, next_run_at = $2, updated_at = now() WHERE id = $1::uuid`, s.ID, n); err != nil {
+		// Enabling can promote a waiting manual request.
+		s, err = scanSchedule(tx.QueryRow(ctx, `
+			UPDATE task_schedules AS s SET enabled = true, next_run_at = $2, updated_at = now()
+			 WHERE id = $1::uuid RETURNING `+scheduleCols, s.ID, n))
+		if err != nil {
 			return err
-		}
-		s.Enabled = true
-		if t, ok := n.(time.Time); ok {
-			s.NextRunAt = &t
-		} else {
-			s.NextRunAt = nil
 		}
 		slog.Info("tasks: required built-in schedule enabled again", "builtin", b.Key)
 	}

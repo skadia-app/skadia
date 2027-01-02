@@ -4,7 +4,7 @@ import { Check, ChevronDown, ChevronRight, X } from 'lucide-react'
 import type { RunNowResponse, TaskDefinition, TaskRun, TaskSchedule } from '@/api/tasks'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { describeTiming, getTaskDescription, getTaskLabel } from '@/lib/taskLabels'
-import { pendingRunNowStatus, windowAppliesToTask } from '@/lib/taskSchedule'
+import { canRunNow, pendingRunNowStatus, windowAppliesToTask } from '@/lib/taskSchedule'
 import TaskScheduleEditor from '../TaskScheduleEditor'
 import { ScheduleRunCells } from './ScheduleRunCells'
 import { ScheduleTableHead } from './ScheduleTableHead'
@@ -41,7 +41,6 @@ function ScheduleRow({
   const name = getTaskLabel(schedule.task_key)
   const description = getTaskDescription(schedule.task_key)
   const taskOff = task?.enabled === false
-  const runNowBlocked = !schedule.enabled || taskOff || unavailable
 
   return (
     <tr className="border-t border-neutral-100 dark:border-neutral-800">
@@ -62,24 +61,14 @@ function ScheduleRow({
         <div>{describeTiming(schedule.timing, fallbackZone)}</div>
         {windowNote && <div className="mt-0.5 text-xs text-amber-700 dark:text-amber-400">{windowNote}</div>}
       </td>
-      <ScheduleRunCells schedule={schedule} lastRun={lastRun}>
-        {(runNowState || schedule.rerun_requested) && (
-          <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400" aria-live="polite">
-            {runNowState === 'requested'
-              ? t('tasks.runNow.requested')
-              : runNowState === 'queued_after_current'
-                ? t('tasks.runNow.queued')
-                : t('tasks.scheduled.rerunPending')}
-          </div>
-        )}
-      </ScheduleRunCells>
+      <ScheduleRunCells schedule={schedule} lastRun={lastRun} runNowState={runNowState} />
       <td className={tdClass}>
         <div className="flex flex-wrap gap-1.5">
           <button
             type="button"
             className={buttonClass}
             onClick={() => onRunNow(schedule)}
-            disabled={runNowBlocked || runNowPending}
+            disabled={!canRunNow(schedule, task) || runNowPending}
             aria-label={t('tasks.actions.runNowFor', { name })}
           >
             {t('tasks.actions.runNow')}

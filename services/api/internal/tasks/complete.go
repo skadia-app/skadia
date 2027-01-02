@@ -258,7 +258,7 @@ func planCompletion(s scheduleRow, def *Definition, o outcome, run runInfo, now 
 	case outcomeFailed:
 		u.lastStatus = new("failed")
 		u.lastError = new(o.errorText())
-		if retryAllowed(def, o, s.RetryAttempt) {
+		if (s.Enabled || run.triggeredBy != TriggerManual) && retryAllowed(def, o, s.RetryAttempt) {
 			retrying = true
 			n := now.Add(def.Retry[s.RetryAttempt])
 			u.next = &n
@@ -311,7 +311,9 @@ func planCompletion(s scheduleRow, def *Definition, o outcome, run runInfo, now 
 		}
 	}
 	if u.nextTrigger == nil || *u.nextTrigger != TriggerManual {
-		u.requestedBy = nil
+		if s.DisabledRunRequestedAt == nil {
+			u.requestedBy = nil
+		}
 		if u.next == nil || u.nextTrigger == nil {
 			u.ignoreWindowOnce = false
 		}
@@ -321,11 +323,28 @@ func planCompletion(s scheduleRow, def *Definition, o outcome, run runInfo, now 
 
 // completion is one call of completeRun.
 type completion struct {
+	unstarted      *scheduleRow // state before a claim fenced before Run
 	jobID          string
 	expectedWorker string
 	out            outcome
 	progress       *int64
 	meta           map[string]any
+}
+
+func (c completion) loadSchedule(ctx context.Context, tx pgx.Tx, scheduleID string) (scheduleRow, error) {
+	// A fenced worker never called Run. Return its click, including
+	// eligibility for a one-off. A later edit or cancellation wins.
+	if before := c.unstarted; before != nil && before.DisabledRunRequestedAt != nil {
+		if _, err := tx.Exec(ctx, `
+				UPDATE task_schedules
+				   SET last_run_at = $2, last_job_id = $3::uuid, disabled_run_requested_at = $4
+				 WHERE id = $1::uuid AND last_job_id = $5::uuid AND NOT enabled AND NOT retired
+				   AND updated_at = last_run_at`,
+			before.ID, before.LastRunAt, before.LastJobID, before.DisabledRunRequestedAt, c.jobID); err != nil {
+			return scheduleRow{}, fmt.Errorf("return unstarted request: %w", err)
+		}
+	}
+	return scanSchedule(tx.QueryRow(ctx, `SELECT `+scheduleCols+` FROM task_schedules s WHERE s.id = $1::uuid FOR UPDATE`, scheduleID))
 }
 
 // completeRun ends a run row and updates its schedule in one transaction
@@ -398,7 +417,7 @@ func (e *Engine) completeRun(ctx context.Context, c completion) (bool, error) {
 	notify := false
 	deleteRow := c.out.traceless
 	if scheduleID != nil {
-		s, serr := scanSchedule(tx.QueryRow(ctx, `SELECT `+scheduleCols+` FROM task_schedules s WHERE s.id = $1::uuid FOR UPDATE`, *scheduleID))
+		s, serr := c.loadSchedule(ctx, tx, *scheduleID)
 		switch {
 		case errors.Is(serr, pgx.ErrNoRows):
 		case serr != nil:
@@ -410,7 +429,8 @@ func (e *Engine) completeRun(ctx context.Context, c completion) (bool, error) {
 				UPDATE task_schedules
 				   SET next_run_at = $2, next_trigger = $3, ignore_window_once = $4, rerun_requested = $5,
 				       retry_attempt = $6, consecutive_failures = $7, last_status = $8, last_error = $9,
-				       enabled = $10, pending_event = $11::jsonb, requested_by = $12::uuid, updated_at = now()
+				       enabled = $10, pending_event = $11::jsonb, requested_by = $12::uuid, updated_at = now(),
+				       disabled_run_requested_at = CASE WHEN disabled_run_requested_at IS NOT NULL THEN now() END
 				 WHERE id = $1::uuid`,
 				s.ID, u.next, u.nextTrigger, u.ignoreWindowOnce, u.rerunRequested, u.retryAttempt,
 				u.consecutiveFailures, u.lastStatus, u.lastError, u.enabled, u.pendingEvent, u.requestedBy,
