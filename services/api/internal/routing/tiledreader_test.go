@@ -1,8 +1,11 @@
 package routing
 
 import (
+	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 )
@@ -408,4 +411,118 @@ func makeTiledTestGraph() *graph.Graph {
 	}
 	g.Grid = graph.BuildSpatialIndex(g, 0.01)
 	return g
+}
+
+// While the tiles are being rebuilt, the cache may drop a tile and load its new
+// file, where the same node has another number.
+func TestTiledGraphReader_FollowsARebuiltNeighbor(t *testing.T) {
+	for _, pause := range []time.Duration{time.Millisecond, time.Hour} {
+		t.Run(pause.String(), func(t *testing.T) { followRebuiltNeighbor(t, pause) })
+	}
+}
+
+// followRebuiltNeighbor replaces a tile again and again, with pause between the builds.
+func followRebuiltNeighbor(t *testing.T, pause time.Duration) {
+	dir := t.TempDir()
+	left := graph.TileIDFromCoord(1.5, 1.5)
+	right := left + 1
+	built := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	// A tile has one edge between the shared node and a node of its own.
+	write := func(id uint32, sharedFirst bool, sharedLat int32, surface string) {
+		t.Helper()
+		g := makeTiledTestGraph()
+		g.TileID, g.BBox, g.BuildTime = id, graph.TileBBox(id), built
+		built = built.Add(pause)
+		g.NodeCount, g.EdgeCount = 2, 2
+		g.Offsets, g.Targets = []uint32{0, 1, 2}, []uint32{1, 0}
+		g.NodeLat, g.NodeLon = []int32{sharedLat, 15_500_000}, []int32{20_000_000, 20_100_000}
+		if !sharedFirst {
+			slices.Reverse(g.NodeLat)
+			slices.Reverse(g.NodeLon)
+		}
+		tags := graph.EncodeOSMTags(&graph.RawTags{Highway: "path", Surface: surface})
+		g.EdgeTags1 = []uint64{tags, tags}
+		g.NodeEle, g.NodeTags = g.NodeEle[:2], g.NodeTags[:2]
+		g.IsBorder = []bool{sharedFirst, !sharedFirst}
+		shared := uint32(1)
+		if sharedFirst {
+			shared = 0
+		}
+		g.BorderIndex = graph.BuildBorderNodeIndex([]uint32{shared}, g.NodeLat, g.NodeLon)
+		g.Grid = graph.BuildSpatialIndex(g, 0.01)
+		if err := graph.Serialize(g, filepath.Join(dir, tileName(id))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const shared, elsewhere = 15_000_000, 15_000_500
+	write(left, true, shared, "gravel")
+	write(right, true, shared, "sand")
+	// The budget keeps one tile, so that each step to the neighbor loads a file.
+	r := NewTiledGraphReader(dir, 1)
+	check := func(step string, want ...string) {
+		t.Helper()
+		for name, forEach := range map[string]func(uint64, func(EdgeView)){"out": r.ForEachEdge, "in": r.ForEachInEdge} {
+			var got []string
+			forEach(MakeGlobalNodeID(left, 0), func(e EdgeView) {
+				if e.TargetLat != 15_500_000 {
+					t.Errorf("%s: %s edge leads to latitude %d, back to the shared node", step, name, e.TargetLat)
+				}
+				got = append(got, graph.SurfaceName(graph.DecodeSurface(e.Tags1)))
+			})
+			if !slices.Equal(got, want) {
+				t.Errorf("%s: %s edges = %v, want %v", step, name, got, want)
+			}
+		}
+	}
+	check("first build", "gravel", "sand")
+	write(right, false, shared, "mud")
+	check("the node has another number", "gravel", "mud")
+	write(right, true, elsewhere, "mud")
+	check("the node is gone", "gravel")
+	write(right, false, shared, "ice")
+	check("the node is back", "gravel", "ice")
+	if err := os.Remove(filepath.Join(dir, tileName(right))); err != nil {
+		t.Fatal(err)
+	}
+	r.Flush()
+	check("the tile is gone", "gravel")
+	write(right, true, shared, "sand")
+	check("the tile is back", "gravel", "sand")
+}
+
+// A way without a junction, such as a ferry, can end beyond the neighboring
+// tile. The tile where it starts knows only the way itself there, so the search
+// has to reach the tile where it ends through the one between them.
+func TestTiledGraphReader_LeavesAWayBeyondTheNeighbor(t *testing.T) {
+	dir := t.TempDir()
+	first := graph.TileIDFromCoord(1.5, 1.5)
+	const start, end, inland = 15_000_000, 35_000_000, 35_100_000
+	for id, line := range map[uint32][]int32{first: {start, end}, first + 1: {start, end}, first + 2: {end, inland}} {
+		g := makeTiledTestGraph()
+		g.TileID, g.BBox = id, graph.TileBBox(id)
+		g.NodeCount, g.EdgeCount = 2, 2
+		g.Offsets, g.Targets = []uint32{0, 1, 2}, []uint32{1, 0}
+		g.NodeLat, g.NodeLon = []int32{15_000_000, 15_000_000}, line
+		g.NodeEle, g.NodeTags = g.NodeEle[:2], g.NodeTags[:2]
+		g.IsBorder = []bool{true, true}
+		g.BorderIndex = graph.BuildBorderNodeIndex([]uint32{0, 1}, g.NodeLat, g.NodeLon)
+		g.Grid = graph.BuildSpatialIndex(g, 0.01)
+		if err := graph.Serialize(g, filepath.Join(dir, tileName(id))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := NewTiledGraphReader(dir, 1<<20)
+	reached := map[uint64]bool{}
+	var visit func(nodeID uint64)
+	visit = func(nodeID uint64) {
+		if reached[nodeID] {
+			return
+		}
+		reached[nodeID] = true
+		r.ForEachEdge(nodeID, func(e EdgeView) { visit(e.Target) })
+	}
+	visit(MakeGlobalNodeID(first, 0))
+	if !reached[MakeGlobalNodeID(first+2, 1)] {
+		t.Errorf("reached %v, not the place behind the end of the way", reached)
+	}
 }

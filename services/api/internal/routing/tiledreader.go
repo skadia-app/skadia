@@ -14,25 +14,12 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 )
 
-// borderCacheKey uniquely identifies a (coordKey, neighborTileID) pair.
-type borderCacheKey struct {
-	coordKey       int64
-	neighborTileID uint32
-}
-
-// borderCacheEntry records the result of a BorderIndex.Lookup.
-type borderCacheEntry struct {
-	localID uint32
-	found   bool
-}
-
 // TiledGraphReader implements GraphReader with on-demand tile loading,
 // LRU cache, singleflight dedup, and transparent border-node expansion.
 type TiledGraphReader struct {
 	tileDir     string
 	cache       *tiledCache
 	cachedLMeta atomic.Pointer[graph.LandmarkMetaData]
-	borderCache sync.Map // borderCacheKey → borderCacheEntry
 }
 
 // NewTiledGraphReader creates a reader with configurable cache size.
@@ -40,6 +27,35 @@ func NewTiledGraphReader(tileDir string, maxBytes int64) *TiledGraphReader {
 	return &TiledGraphReader{
 		tileDir: tileDir,
 		cache:   newTiledCache(maxBytes),
+	}
+}
+
+// forEachBorderTwin calls fn for every neighbor tile of tileID that holds the
+// border node localID of g as well, with the number of the node there. It asks
+// the loaded neighbor each time: a tile may be replaced while the reader is in
+// use, and only the index in the same file knows the numbers of its nodes.
+// A neighbor that does not cover a node of this tile has nothing to add there
+// and is not asked. At the edge of the map, that saves looking for its file.
+func (r *TiledGraphReader) forEachBorderTwin(g *graph.Graph, tileID, localID uint32,
+	fn func(neighbor *graph.Graph, neighborTileID, neighborLocalID uint32)) {
+	if localID >= uint32(len(g.IsBorder)) || !g.IsBorder[localID] {
+		return
+	}
+	coordKey := graph.CoordKeyToInt64(graph.CoordKey{Lat: g.NodeLat[localID], Lon: g.NodeLon[localID]})
+	lat, lon := float64(g.NodeLat[localID])/1e7, float64(g.NodeLon[localID])/1e7
+	covered := graph.TileCovers(tileID, lat, lon)
+	nids, ncount := graph.NeighborTileIDs(tileID)
+	for _, neighborTileID := range nids[:ncount] {
+		if covered && !graph.TileCovers(neighborTileID, lat, lon) {
+			continue
+		}
+		neighbor := r.tile(neighborTileID)
+		if neighbor == nil || neighbor.BorderIndex == nil {
+			continue
+		}
+		if neighborLocalID, found := neighbor.BorderIndex.Lookup(coordKey); found {
+			fn(neighbor, neighborTileID, neighborLocalID)
+		}
 	}
 }
 
@@ -67,81 +83,41 @@ func (r *TiledGraphReader) ForEachInEdge(nodeID uint64, fn func(EdgeView)) {
 		return
 	}
 
-	// Local reverse edges within the tile
+	emitInEdges(g, tileID, localID, fn)
+	r.forEachBorderTwin(g, tileID, localID, func(neighbor *graph.Graph, neighborTileID, neighborLocalID uint32) {
+		neighbor.EnsureReverseAdj()
+		if neighbor.RevOffsets != nil { // nil for an empty graph
+			emitInEdges(neighbor, neighborTileID, neighborLocalID, fn)
+		}
+	})
+}
+
+// emitInEdges calls fn for the edges of g that end at localID.
+func emitInEdges(g *graph.Graph, tileID, localID uint32, fn func(EdgeView)) {
 	for ri := g.RevOffsets[localID]; ri < g.RevOffsets[localID+1]; ri++ {
-		srcLocal := g.RevTargets[ri]
-		ei := g.RevEdgeIdx[ri]
-		fn(EdgeView{
-			Target:     MakeGlobalNodeID(tileID, srcLocal),
-			TargetLat:  g.NodeLat[srcLocal],
-			TargetLon:  g.NodeLon[srcLocal],
-			Dist:       g.EdgeDist[ei],
-			Tags1:      g.EdgeTags1[ei],
-			Tags2:      g.EdgeTags2[ei],
-			ElevHandle: uint64(tileID)<<32 | uint64(ei),
-			DeltaEle:   g.NodeEle[srcLocal] - g.NodeEle[localID],
-		})
+		emitEdge(g, tileID, localID, g.RevTargets[ri], g.RevEdgeIdx[ri], fn)
 	}
+}
 
-	// Border-node expansion: check neighbor tiles' reverse edges
-	if g.IsBorder != nil && localID < uint32(len(g.IsBorder)) && g.IsBorder[localID] {
-		coordKey := graph.CoordKeyToInt64(graph.CoordKey{
-			Lat: g.NodeLat[localID],
-			Lon: g.NodeLon[localID],
-		})
-
-		// expandNeighborRevEdges emits all reverse edges from neighborLocalID in gNeighbor.
-		expandNeighborRevEdges := func(gNeighbor *graph.Graph, neighborTileID, neighborLocalID uint32) {
-			gNeighbor.EnsureReverseAdj()
-			if gNeighbor.RevOffsets == nil { // empty graph
-				return
-			}
-			for ri := gNeighbor.RevOffsets[neighborLocalID]; ri < gNeighbor.RevOffsets[neighborLocalID+1]; ri++ {
-				srcLocal := gNeighbor.RevTargets[ri]
-				ei := gNeighbor.RevEdgeIdx[ri]
-				fn(EdgeView{
-					Target:     MakeGlobalNodeID(neighborTileID, srcLocal),
-					TargetLat:  gNeighbor.NodeLat[srcLocal],
-					TargetLon:  gNeighbor.NodeLon[srcLocal],
-					Dist:       gNeighbor.EdgeDist[ei],
-					Tags1:      gNeighbor.EdgeTags1[ei],
-					Tags2:      gNeighbor.EdgeTags2[ei],
-					ElevHandle: uint64(neighborTileID)<<32 | uint64(ei),
-					DeltaEle:   gNeighbor.NodeEle[srcLocal] - gNeighbor.NodeEle[neighborLocalID],
-				})
-			}
-		}
-
-		nids, ncount := graph.NeighborTileIDs(tileID)
-		for i := range ncount {
-			neighborTileID := nids[i]
-			cacheKey := borderCacheKey{coordKey: coordKey, neighborTileID: neighborTileID}
-
-			if cached, ok := r.borderCache.Load(cacheKey); ok {
-				entry := cached.(borderCacheEntry)
-				if !entry.found {
-					continue
-				}
-				gNeighbor := r.tile(neighborTileID)
-				if gNeighbor == nil {
-					continue
-				}
-				expandNeighborRevEdges(gNeighbor, neighborTileID, entry.localID)
-			} else {
-				gNeighbor := r.tile(neighborTileID)
-				if gNeighbor == nil || gNeighbor.BorderIndex == nil {
-					r.borderCache.Store(cacheKey, borderCacheEntry{found: false})
-					continue
-				}
-				neighborLocalID, ok := gNeighbor.BorderIndex.Lookup(coordKey)
-				r.borderCache.Store(cacheKey, borderCacheEntry{localID: neighborLocalID, found: ok})
-				if !ok {
-					continue
-				}
-				expandNeighborRevEdges(gNeighbor, neighborTileID, neighborLocalID)
-			}
-		}
+// emitOutEdges calls fn for the edges of g that start at localID.
+func emitOutEdges(g *graph.Graph, tileID, localID uint32, fn func(EdgeView)) {
+	for ei := g.Offsets[localID]; ei < g.Offsets[localID+1]; ei++ {
+		emitEdge(g, tileID, localID, g.Targets[ei], ei, fn)
 	}
+}
+
+// emitEdge calls fn for the edge ei between the nodes at and target, seen from at.
+func emitEdge(g *graph.Graph, tileID, at, target, ei uint32, fn func(EdgeView)) {
+	fn(EdgeView{
+		Target:     MakeGlobalNodeID(tileID, target),
+		TargetLat:  g.NodeLat[target],
+		TargetLon:  g.NodeLon[target],
+		Dist:       g.EdgeDist[ei],
+		Tags1:      g.EdgeTags1[ei],
+		Tags2:      g.EdgeTags2[ei],
+		ElevHandle: uint64(tileID)<<32 | uint64(ei),
+		DeltaEle:   g.NodeEle[target] - g.NodeEle[at],
+	})
 }
 
 func (r *TiledGraphReader) ForEachEdge(nodeID uint64, fn func(EdgeView)) {
@@ -154,79 +130,11 @@ func (r *TiledGraphReader) ForEachEdge(nodeID uint64, fn func(EdgeView)) {
 		return // invalid node ID — corrupted parent pointer or stale cache
 	}
 
-	// 1. Local edges within the tile
-	for ei := g.Offsets[localID]; ei < g.Offsets[localID+1]; ei++ {
-		target := g.Targets[ei]
-		fn(EdgeView{
-			Target:     MakeGlobalNodeID(tileID, target),
-			TargetLat:  g.NodeLat[target],
-			TargetLon:  g.NodeLon[target],
-			Dist:       g.EdgeDist[ei],
-			Tags1:      g.EdgeTags1[ei],
-			Tags2:      g.EdgeTags2[ei],
-			ElevHandle: uint64(tileID)<<32 | uint64(ei),
-			DeltaEle:   g.NodeEle[target] - g.NodeEle[localID],
-		})
-	}
-
-	// 2. Border-node expansion (transparent for A*)
-	if g.IsBorder != nil && localID < uint32(len(g.IsBorder)) && g.IsBorder[localID] {
-		coordKey := graph.CoordKeyToInt64(graph.CoordKey{
-			Lat: g.NodeLat[localID],
-			Lon: g.NodeLon[localID],
-		})
-
-		// expandNeighborEdges emits all edges from neighborLocalID in gNeighbor.
-		// Extracted as a closure to avoid duplicating the edge-iteration loop
-		// across the cache-hit and cache-miss paths below.
-		expandNeighborEdges := func(gNeighbor *graph.Graph, neighborTileID, neighborLocalID uint32) {
-			for ei := gNeighbor.Offsets[neighborLocalID]; ei < gNeighbor.Offsets[neighborLocalID+1]; ei++ {
-				target := gNeighbor.Targets[ei]
-				fn(EdgeView{
-					Target:     MakeGlobalNodeID(neighborTileID, target),
-					TargetLat:  gNeighbor.NodeLat[target],
-					TargetLon:  gNeighbor.NodeLon[target],
-					Dist:       gNeighbor.EdgeDist[ei],
-					Tags1:      gNeighbor.EdgeTags1[ei],
-					Tags2:      gNeighbor.EdgeTags2[ei],
-					ElevHandle: uint64(neighborTileID)<<32 | uint64(ei),
-					DeltaEle:   gNeighbor.NodeEle[target] - gNeighbor.NodeEle[neighborLocalID],
-				})
-			}
-		}
-
-		nids, ncount := graph.NeighborTileIDs(tileID)
-		for i := range ncount {
-			neighborTileID := nids[i]
-			cacheKey := borderCacheKey{coordKey: coordKey, neighborTileID: neighborTileID}
-
-			if cached, ok := r.borderCache.Load(cacheKey); ok {
-				entry := cached.(borderCacheEntry)
-				if !entry.found {
-					continue // Known negative — skip tile load entirely
-				}
-				// Positive hit: tile still needed for edge data, but skip binary search
-				gNeighbor := r.tile(neighborTileID)
-				if gNeighbor == nil {
-					continue
-				}
-				expandNeighborEdges(gNeighbor, neighborTileID, entry.localID)
-			} else {
-				// Cache miss: load tile and perform lookup
-				gNeighbor := r.tile(neighborTileID)
-				if gNeighbor == nil || gNeighbor.BorderIndex == nil {
-					r.borderCache.Store(cacheKey, borderCacheEntry{found: false})
-					continue
-				}
-				neighborLocalID, ok := gNeighbor.BorderIndex.Lookup(coordKey)
-				r.borderCache.Store(cacheKey, borderCacheEntry{localID: neighborLocalID, found: ok})
-				if !ok {
-					continue
-				}
-				expandNeighborEdges(gNeighbor, neighborTileID, neighborLocalID)
-			}
-		}
-	}
+	emitOutEdges(g, tileID, localID, fn)
+	// Border-node expansion (transparent for A*)
+	r.forEachBorderTwin(g, tileID, localID, func(neighbor *graph.Graph, neighborTileID, neighborLocalID uint32) {
+		emitOutEdges(neighbor, neighborTileID, neighborLocalID, fn)
+	})
 }
 
 func (r *TiledGraphReader) NodeCoord(nodeID uint64) (lat, lon, ele int32) {
@@ -525,10 +433,6 @@ func (tc *tiledCache) SetCacheBudget(newBytes int64) {
 func (r *TiledGraphReader) Flush() {
 	r.cachedLMeta.Store(nil)
 	r.cache.flush()
-	r.borderCache.Range(func(key, _ any) bool {
-		r.borderCache.Delete(key)
-		return true
-	})
 }
 
 // CacheStats returns cache hit/miss/eviction counters and byte usage.

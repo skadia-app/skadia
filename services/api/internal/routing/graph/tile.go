@@ -77,6 +77,14 @@ func NeighborTileIDs(tileID uint32) (ids [8]uint32, count int) {
 	return
 }
 
+// TileCovers reports whether a place lies in the area whose ways a tile is
+// built from, which includes the BorderBuffer. All ways at such a place are in
+// the tile. Of a place farther out it may only know a way that leads there.
+func TileCovers(tileID uint32, lat, lon float64) bool {
+	bbox := TileBBoxExpanded(tileID, BorderBuffer)
+	return lat >= bbox[0] && lon >= bbox[1] && lat <= bbox[2] && lon <= bbox[3]
+}
+
 func IsBorderCoord(tileID uint32, lat, lon float64, borderDist float64) bool {
 	bbox := TileBBox(tileID)
 	return lat-bbox[0] < borderDist || bbox[2]-lat < borderDist ||
