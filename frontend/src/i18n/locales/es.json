@@ -1193,20 +1193,17 @@
     "terraIncognitaDiscovered": "{{area}} km² descubiertos",
     "sharedView": {
       "own": "Mi heatmap",
-      "title": "Lo que ven los demás",
-      "count_one": "Lo que ven los demás: {{shared}} de {{total}} salida",
-      "count_other": "Lo que ven los demás: {{shared}} de {{total}} salidas",
+      "title": "Heatmap: lo que ven los demás",
+      "count_one": "Heatmap: lo que ven los demás ({{shared}} de {{total}} salida)",
+      "count_other": "Heatmap: lo que ven los demás ({{shared}} de {{total}} salidas)",
+      "otherLayers": "Las demás capas son las tuyas.",
       "filteredOut": "Tus filtros excluyen todas las salidas.",
       "noTrips": "Todavía no hay salidas en tu mapa.",
       "failed": "No se ha podido determinar lo que ven los demás.",
       "incomplete": "El mapa no se ha cargado por completo.",
-      "blockedBy": "Lo que ven los demás: solo es posible cuando cierres «{{tool}}».",
-      "blocked": "Lo que ven los demás: solo es posible cuando cierres la herramienta abierta.",
-      "notReady": "El mapa todavía no está listo.",
       "stateOwn": "Mi heatmap, primera de dos vistas",
-      "stateShared": "Lo que ven los demás, segunda de dos vistas",
-      "switch": "Haz clic otra vez para cambiar entre tu heatmap y lo que ven los demás",
-      "filters": "Los filtros de tu mapa también se aplican aquí. Puedes cambiarlos en tu propia vista."
+      "stateShared": "Heatmap: lo que ven los demás, segunda de dos vistas",
+      "switch": "Haz clic otra vez para cambiar entre tu heatmap y la heatmap tal como la ven los demás"
     },
     "viewModes": {
       "label": "Vista",

@@ -24,7 +24,7 @@ import { useQuery } from '@tanstack/react-query'
 import type { MeData } from '@/api/auth'
 import { apiClient } from '@/api/client'
 import type * as maplibregl from '@/lib/maplibre'
-import { createViewportWriter, INITIAL_MAP_CENTER, INITIAL_MAP_ZOOM } from '@/lib/mapViewport'
+import { INITIAL_MAP_CENTER, INITIAL_MAP_ZOOM } from '@/lib/mapViewport'
 import MapFilters from '@/components/MapFilters'
 import CustomMapsPanel from '@/components/CustomMapsPanel'
 import IndoorAssignPanel from '@/components/IndoorAssignPanel'
@@ -66,9 +66,8 @@ import { useGeographicOverlays } from './map/useGeographicOverlays'
 import { PlannerSidebar, PlannerDialogs, PlannerProfile } from './map/PlannerPanels'
 import { MapLayerPicker } from './map/MapLayerPicker'
 import { OverlayTimes } from './map/OverlayTimes'
-import { SharedMapCover } from './map/SharedMapCover'
 import { useMapNotice } from './map/useMapNotice'
-import { focusView, ViewModeMenu, ViewModePicker, type MapView } from './map/ViewModePicker'
+import { ViewModeMenu, ViewModePicker, type MapView } from './map/ViewModePicker'
 import { LocationDialogs } from './map/LocationDialogs'
 import { LocationTagPopup } from './map/LocationTagPopup'
 
@@ -88,7 +87,7 @@ export default function MapPage() {
 }
 
 interface Cover {
-  view: 'maps' | 'periods' | 'summits' | 'shared'
+  view: 'maps' | 'periods' | 'summits'
   camera: Camera
 }
 
@@ -148,6 +147,8 @@ function LoadedMapPage() {
   const { catalog, baseStyle, setBaseStyle, viewMode, setViewMode, getViewportSnapshot, savedViewport } =
     useMapViewport()
   const { layer: selectedBaseLayer } = catalog
+  const [showsShared, setShowsShared] = useState(false)
+  const view: MapView = viewMode === 'heatmap' && showsShared ? 'shared' : viewMode
   const {
     filters,
     handleFilterChange,
@@ -243,18 +244,25 @@ function LoadedMapPage() {
   )
 
   const [highlightedTrackIds, setHighlightedTrackIds] = useState<readonly string[]>([])
-  const { teleportThresholdM, searchSettings, waitingForTiles, terraIncognitaData, terraIncognitaFetching } =
-    useActivityLayers({
-      mapRef,
-      styleVersion,
-      applyOrderRef,
-      currentUserId,
-      filters,
-      viewMode,
-      highlightedTrackIds,
-      searching,
-      globalSportColors: trackColors,
-    })
+  const {
+    teleportThresholdM,
+    searchSettings,
+    waitingForTiles,
+    sharedNotice,
+    terraIncognitaData,
+    terraIncognitaFetching,
+  } = useActivityLayers({
+    mapRef,
+    styleVersion,
+    applyOrderRef,
+    currentUserId,
+    filters,
+    viewMode,
+    shared: view === 'shared',
+    highlightedTrackIds,
+    searching,
+    globalSportColors: trackColors,
+  })
   const { selectedPhoto, setSelectedPhoto } = usePhotoMarkers(mapRef, styleVersion, showPhotos, searching)
   const tags = useLocationTags(mapRef, styleVersion, filters.showLocationTags, pauseTags)
   const { showIndoorAssign, setShowIndoorAssign } = tags
@@ -331,51 +339,10 @@ function LoadedMapPage() {
     setStyleVersion(0)
   }
   const [notice, showNotice] = useMapNotice()
-  const viewMenuRef = useRef<HTMLButtonElement>(null)
-  const focusViewOnReturn = useRef(false)
-  function openToolName(): string | null {
-    if (searching) return t('map.tourSearch.title')
-    if (showIndoorAssign) return t('map.assignment')
-    return gpx.open ? 'GPX' : null
-  }
-  /** Why the map cannot show right now what others see, null when it can. */
-  function sharedViewBlocked(): string | null {
-    const tool = openToolName()
-    if (tool) return t('map.sharedView.blockedBy', { tool })
-    if (!canMeasure || measuring) return t('map.sharedView.blocked')
-    if (!catalog.layer || !currentUserId || !mapReadyForTool()) return t('map.sharedView.notReady')
-    return null
-  }
-  function selectView(view: MapView) {
-    if (view !== 'shared') {
-      setViewMode(view)
-      showNotice(view === 'heatmap' ? t('map.sharedView.own') : null)
-      return
-    }
-    const blocked = sharedViewBlocked()
-    showNotice(blocked)
-    if (blocked || !mapInstance) return
-    setViewMode('heatmap')
-    inspector?.onClose()
-    tags.closePopup()
-    location.close()
-    closureCard.close()
-    mapInstance.stop()
-    const camera = cameraOf(mapInstance)
-    setReturnCamera(camera)
-    setCover({ view, camera })
-    setStyleVersion(0)
-  }
-  const [saveViewport] = useState(createViewportWriter)
-  function keepSharedCamera(camera: Camera) {
-    setReturnCamera(camera)
-    saveViewport({ ...getViewportSnapshot(), center: camera.center, zoom: camera.zoom })
-  }
-  function leaveSharedView(view: Exclude<MapView, 'shared'>, camera: Camera) {
-    focusViewOnReturn.current = true
-    setReturnCamera(camera)
-    closeCover()
-    selectView(view)
+  function selectView(next: MapView) {
+    setViewMode(next === 'shared' ? 'heatmap' : next)
+    setShowsShared(next === 'shared')
+    showNotice(next === 'heatmap' ? t('map.sharedView.own') : null)
   }
   const canOpenSearch = search.available && canMeasure && !paused
   function openSearch(start?: SearchStart) {
@@ -454,9 +421,7 @@ function LoadedMapPage() {
                 if (returnCamera) {
                   map.jumpTo(returnCamera)
                   setReturnCamera(null)
-                  if (focusViewOnReturn.current) focusView(viewModeGroupRef, viewMenuRef)
-                  else map.getCanvas().focus({ preventScroll: true })
-                  focusViewOnReturn.current = false
+                  map.getCanvas().focus({ preventScroll: true })
                 }
                 markStyleApplied()
                 setMapInstance(map)
@@ -520,14 +485,14 @@ function LoadedMapPage() {
                 baseStylesFullRowRef={baseStylesFullRowRef}
                 collapsedRowRef={collapsedRowRef}
               >
-                {viewModesCollapsed && <ViewModeMenu view={viewMode} onSelect={selectView} buttonRef={viewMenuRef} />}
+                {viewModesCollapsed && <ViewModeMenu view={view} onSelect={selectView} />}
               </MapLayerPicker>
               <ViewModePicker
                 viewModeGroupRef={viewModeGroupRef}
                 collapsed={viewModesCollapsed}
-                view={viewMode}
+                view={view}
                 onSelect={selectView}
-                notice={notice}
+                notice={view === 'shared' ? sharedNotice : notice}
                 isMapTilesLoading={isMapTilesLoading || waitingForTiles}
                 terraIncognitaFetching={terraIncognitaFetching}
                 terraIncognitaData={terraIncognitaData}
@@ -744,26 +709,6 @@ function LoadedMapPage() {
       <Activity mode={cover ? 'hidden' : 'visible'}>{normalMap}</Activity>
       {cover?.view === 'summits' && (
         <SummitCollectionCover camera={cover.camera} baseLayer={catalog.selectedKey} close={closeCover} />
-      )}
-      {cover?.view === 'shared' && (
-        <SharedMapCover
-          camera={cover.camera}
-          userId={currentUserId}
-          catalog={catalog}
-          setBaseStyle={setBaseStyle}
-          filters={filters}
-          filterPanel={
-            <FilterDrawer hidden={false} filterPanelVisible={filterPanelVisible} toggleFilters={toggleFilters}>
-              <p className="px-3 pt-3 text-xs text-neutral-600 dark:text-neutral-300">{t('map.sharedView.filters')}</p>
-              <div inert className="opacity-60">
-                {filterPanel}
-              </div>
-            </FilterDrawer>
-          }
-          padding={padding}
-          onMoved={keepSharedCamera}
-          leave={leaveSharedView}
-        />
       )}
       {(cover?.view === 'maps' || cover?.view === 'periods') && (
         <div className="fixed inset-x-0 bottom-0 top-14 z-40">

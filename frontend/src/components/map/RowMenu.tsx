@@ -9,12 +9,11 @@ interface RowMenuProps {
   title?: string
   open: boolean
   onOpenChange: (open: boolean) => void
-  buttonRef?: React.Ref<HTMLButtonElement>
   children: ReactNode
 }
 
 /** A choice in the lowest row of the map that opens upwards. */
-export function RowMenu({ label, title, open, onOpenChange, buttonRef, children }: RowMenuProps) {
+export function RowMenu({ label, title, open, onOpenChange, children }: RowMenuProps) {
   const listRef = useRef<HTMLDivElement>(null)
   const wrapperRef = useRef<HTMLDivElement>(null)
   const [shift, setShift] = useState(0)
@@ -49,7 +48,6 @@ export function RowMenu({ label, title, open, onOpenChange, buttonRef, children 
       {open && <div className="fixed inset-0 z-[9]" onClick={() => onOpenChange(false)} />}
       <div ref={wrapperRef} className="relative min-w-0">
         <button
-          ref={buttonRef}
           type="button"
           aria-expanded={open}
           onClick={() => onOpenChange(!open)}

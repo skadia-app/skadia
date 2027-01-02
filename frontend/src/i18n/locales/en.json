@@ -1193,20 +1193,17 @@
     "terraIncognitaDiscovered": "{{area}} km² discovered",
     "sharedView": {
       "own": "My heatmap",
-      "title": "What others see",
-      "count_one": "What others see: {{shared}} of {{total}} trip",
-      "count_other": "What others see: {{shared}} of {{total}} trips",
+      "title": "Heatmap: what others see",
+      "count_one": "Heatmap: what others see ({{shared}} of {{total}} trip)",
+      "count_other": "Heatmap: what others see ({{shared}} of {{total}} trips)",
+      "otherLayers": "The other layers are your own.",
       "filteredOut": "Your filters exclude all trips.",
       "noTrips": "There are no trips on your map yet.",
       "failed": "Could not find out what others see.",
       "incomplete": "The map is not fully loaded.",
-      "blockedBy": "What others see: only possible once “{{tool}}” is closed.",
-      "blocked": "What others see: only possible once the open tool is closed.",
-      "notReady": "The map is not ready yet.",
       "stateOwn": "My heatmap, first of two views",
-      "stateShared": "What others see, second of two views",
-      "switch": "Click again to switch between your heatmap and what others see",
-      "filters": "The filters of your map apply here too. You can change them in your own view."
+      "stateShared": "Heatmap: what others see, second of two views",
+      "switch": "Click again to switch between your heatmap and the heatmap as others see it"
     },
     "viewModes": {
       "label": "View",

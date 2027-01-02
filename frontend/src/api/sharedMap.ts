@@ -7,8 +7,8 @@ export interface SharedMapSummary {
   shared: number
 }
 
-export function fetchSharedMapSummary(filters: URLSearchParams): Promise<SharedMapSummary> {
-  return apiClient<SharedMapSummary>(`/shared-map/summary?${filters}`)
+export function fetchSharedMapSummary(filters: URLSearchParams, signal?: AbortSignal): Promise<SharedMapSummary> {
+  return apiClient<SharedMapSummary>(`/shared-map/summary?${filters}`, { signal })
 }
 
 /** Address of the tiles with the own trips as others may see them. */
