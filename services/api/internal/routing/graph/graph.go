@@ -137,7 +137,8 @@ const (
 	// more from the same map data, while tiles built before stay correct and
 	// usable. Tiles from before it existed have 0.
 	// 1: surfaces, trail grades, bridges, access, trail routes, one-way paths.
-	ContentVersion uint16 = 1
+	// 2: roundabouts, closed roads and more one-way rules, from a new import.
+	ContentVersion uint16 = 2
 	HeaderSize     int    = 64
 	EleChunkSize   uint32 = 65536
 )
