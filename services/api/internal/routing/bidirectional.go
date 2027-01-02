@@ -42,12 +42,11 @@ func RunBackwardSearch(reader GraphReader, dstA, dstB uint64,
 
 		reader.ForEachInEdge(entry.NodeID, func(ev EdgeView) {
 			ecf := cfg.EdgeCost(ev.Tags1, ev.Tags2)
-			costMin := ecf.CostMin()
-			if costMin >= costBlocked {
+			if ecf.Blocked() {
 				return
 			}
 
-			edgeCost := float32(ev.Dist) / 100.0 * costMin
+			edgeCost := float32(ev.Dist) / 100.0 * ecf.CostMin()
 			newCost := entry.Cost + edgeCost
 
 			if newCost > result.UpperBound {

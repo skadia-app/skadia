@@ -78,7 +78,7 @@ type VirtualEndpoint struct {
 // placement (edge projection routing).
 func (r *UnifiedRouter) snapToEdge(lat, lon float64, cfg *CostConfig) (*VirtualEndpoint, error) {
 	filter := func(tags1 uint64) bool {
-		return cfg.EdgeCost(tags1, 0).Flat < costBlocked
+		return !cfg.EdgeCost(tags1, 0).Blocked()
 	}
 	proj, ok := r.reader.FindNearestEdge(lat, lon, filter)
 	if !ok {
@@ -709,14 +709,14 @@ func (r *UnifiedRouter) snapToNode(lat, lon float64, cfg *CostConfig) (uint64, f
 }
 
 // nodeHasUsableEdge checks whether at least one outgoing edge from nodeID
-// has a cost below costBlocked for the given profile.
+// is usable for the given profile.
 func (r *UnifiedRouter) nodeHasUsableEdge(nodeID uint64, cfg *CostConfig) bool {
 	usable := false
 	r.reader.ForEachEdge(nodeID, func(ev EdgeView) {
 		if usable {
 			return
 		}
-		if cfg.EdgeCost(ev.Tags1, ev.Tags2).Flat < costBlocked {
+		if !cfg.EdgeCost(ev.Tags1, ev.Tags2).Blocked() {
 			usable = true
 		}
 	})

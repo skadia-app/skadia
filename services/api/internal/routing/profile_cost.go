@@ -138,19 +138,19 @@ func (c *preparedEdgeCosts) edgeCost(tags1, tags2 uint64) EdgeCostFactors {
 
 	// Traversability gates. Foot profiles may traverse against vehicle traffic.
 	if c.blocksReverse(tags1) || access == 3 || (access == 2 && c.bike) {
-		return EdgeCostFactors{Flat: costBlocked}
+		return blockedEdge
 	}
 	if hw <= 4 || (hw == graph.HighwaySteps && !c.allowSteps) || (hw == graph.HighwayViaFerrata && c.blocksViaFerrata(tags2)) {
-		return EdgeCostFactors{Flat: costBlocked}
+		return blockedEdge
 	}
 	sac := graph.DecodeSacScale(tags1)
 	if c.maxSac > 0 && sac > 0 && int(sac) > c.maxSac {
-		return EdgeCostFactors{Flat: costBlocked}
+		return blockedEdge
 	}
 	// MTB grades are stored one-based (zero means untagged).
 	mtb := graph.DecodeMtbScale(tags1)
 	if c.maxMtb > 0 && mtb > 0 && int(mtb) > c.maxMtb+1 {
-		return EdgeCostFactors{Flat: costBlocked}
+		return blockedEdge
 	}
 	// Visibility remains lazy: disabled profiles never decode the field.
 	var visibility uint8
@@ -158,14 +158,14 @@ func (c *preparedEdgeCosts) edgeCost(tags1, tags2 uint64) EdgeCostFactors {
 		visibility = graph.DecodeTrailVisibility(tags2)
 	}
 	if c.maxVisibility > 0 && visibility > 0 && int(visibility) > c.maxVisibility {
-		return EdgeCostFactors{Flat: costBlocked}
+		return blockedEdge
 	}
 	if c.unpavedRoad(hw, surface) {
 		return EdgeCostFactors{Flat: 15.0}
 	}
-	highwayCost := c.highwayCost(hw, uint8(graph.DecodeField(tags1, 11, 3)))
-	if highwayCost >= costBlocked {
-		return EdgeCostFactors{Flat: costBlocked}
+	highwayCost, sf := c.highwayCost(hw, uint8(graph.DecodeField(tags1, 11, 3))), c.surfaces[surface]
+	if highwayCost >= costBlocked || sf.multiplier >= costBlocked {
+		return blockedEdge
 	}
 
 	// Preserve the penalty accumulation order and the early connector return.
@@ -180,7 +180,6 @@ func (c *preparedEdgeCosts) edgeCost(tags1, tags2 uint64) EdgeCostFactors {
 	if c.bike && graph.DecodeBool(tags1, 36) && graph.DecodeIsReverse(tags1) {
 		penalty += reversePenalty(hw)
 	}
-	sf := c.surfaces[surface]
 	base := highwayCost*sf.multiplier + penalty + sf.wet
 
 	forestAdd := c.forestAdd(tags2)
