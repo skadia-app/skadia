@@ -271,7 +271,9 @@ export interface RouteSuggestionParams {
   sub_type?: string
   modifiers?: ModifierFilters
   profile_sport_override?: boolean
-  profile: string
+  profile?: string
+  profile_id?: string
+  profile_config?: ProfileConfig
   landscape_prefs?: LandscapePreferences
   surface_tendency?: 'trails' | 'forest_roads' | 'mixed' | 'paved'
   max_sac_scale?: number
@@ -803,6 +805,8 @@ export interface VariantDescriptor {
 export interface RouteSuggestion {
   variant: number
   profile: string
+  profile_id?: string
+  profile_config?: ProfileConfig
   via_point: [number, number]
 
   variant_id: string

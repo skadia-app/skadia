@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/routing"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
@@ -153,8 +154,8 @@ func TestSuggestionProfileUsesTheHandedOverRow(t *testing.T) {
 		t.Fatalf("profile = %+v, %v", cfg, err)
 	}
 	costs, base, err := h.suggestionCostConfig(t.Context(), "", request(row(nil)))
-	if err != nil || base != "mtb" {
-		t.Fatalf("costs: %q, %v", base, err)
+	if err != nil || base.Profile != "mtb" {
+		t.Fatalf("costs: %q, %v", base.Profile, err)
 	}
 	shipped, _, err := h.suggestionCostConfig(t.Context(), "", RouteSuggestionRequest{Profile: "mtb", SportType: "cycling", SubType: new("mountain")})
 	if err != nil {
@@ -189,5 +190,13 @@ func TestSuggestRoutesWithoutCandidates(t *testing.T) {
 	resp, err := setup.Handler.SuggestRoutesForUser(t.Context(), "", RouteSuggestionRequest{Start: [2]float64{12.10, 48.99}, RoundTrip: true, TargetDistanceM: 1, Profile: "hiking"})
 	if err != nil || !resp.NoCandidates || len(resp.Suggestions) != 0 {
 		t.Errorf("internal caller: %+v, %v", resp, err)
+	}
+}
+
+func TestSuggestionReportsInvalidSetting(t *testing.T) {
+	cfg := routing.ProfileConfig{Profile: "mtb", UphillCost: new(float32(300))}
+	_, err := plannerSuggestionProfile(cfg, RouteSuggestionRequest{Profile: "mtb"})
+	if err == nil || !strings.Contains(err.Error(), "uphill_cost") || !strings.Contains(err.Error(), "[0, 200]") {
+		t.Fatalf("missing field or range: %v", err)
 	}
 }

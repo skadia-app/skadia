@@ -180,6 +180,9 @@ export function PlannerDialogs({
             <RouteSuggestionDialog
               start={start}
               startLabel={startLabel}
+              plannerProfile={
+                planner.routingEngine === 'badrouter' && planner.use.profile ? planner.profile.config : undefined
+              }
               onClose={() => setShowSuggestionDialog(false)}
               onResult={response => {
                 if (response.suggestions.length === 0) {

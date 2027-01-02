@@ -89,7 +89,12 @@ func LockVisibleRoutingProfileTx(ctx context.Context, tx pgx.Tx, userID, id stri
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(`+routingProfileLockKey+`)`, id); err != nil {
 		return nil, fmt.Errorf("lock routing profile: %w", err)
 	}
-	p, err := scanRoutingProfile(tx.QueryRow(ctx,
+	return VisibleRoutingProfile(ctx, tx, userID, id)
+}
+
+// VisibleRoutingProfile resolves a catalogue selection without revealing another account's profiles.
+func VisibleRoutingProfile(ctx context.Context, q Querier, userID, id string) (*RoutingProfile, error) {
+	p, err := scanRoutingProfile(q.QueryRow(ctx,
 		routingProfileSelect+` WHERE id = $1 AND (user_id = $2 OR user_id IS NULL)`, id, userID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil

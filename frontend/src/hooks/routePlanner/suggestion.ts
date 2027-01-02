@@ -1,5 +1,5 @@
 import type { RouteSegment, RouteSuggestion, RouteWaypoint } from '@/api/routes'
-import type { ProfileConfig } from '@/lib/routingProfiles'
+import { readProfileConfig, type ProfileConfig } from '@/lib/routingProfiles'
 import { buildSegmentFromFeature, extractElevationProfile } from './geometry'
 import { isRoutingProfile } from './profileNames'
 import { segmentCoordinates, segmentLengthM } from './routeAxis'
@@ -40,12 +40,16 @@ export function suggestedLeg(
 
 /**
  * The routing profile of a suggested route, so that further legs and the saved
- * route match it. Changed values stay if it is the profile chosen already.
+ * route match it. Older servers only returned the base key.
  */
 export function suggestedProfile(
-  { profile }: Pick<RouteSuggestion, 'profile'>,
+  { profile, profile_config, profile_id }: Pick<RouteSuggestion, 'profile' | 'profile_config' | 'profile_id'>,
   { profileConfig }: { profileConfig: ProfileConfig },
 ): { profileConfig: ProfileConfig } {
+  const settings = isRoutingProfile(profile) && readProfileConfig(profile_config, profile)
+  if (settings) {
+    return { profileConfig: { ...settings, ...(profile_id && { profile_id }) } }
+  }
   return { profileConfig: isRoutingProfile(profile) && profile !== profileConfig.profile ? { profile } : profileConfig }
 }
 

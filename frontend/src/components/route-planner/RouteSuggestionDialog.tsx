@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { refusalDetail } from '@/api/client'
 import { suggestRoute, type RouteSuggestionParams, type RouteSuggestionResponse } from '@/api/routes'
-import { fetchAllProfiles, type RoutingProfileEntry } from '@/api/routingProfiles'
+import type { RoutingProfileEntry } from '@/api/routingProfiles'
+import { profileSnapshot, routingValues, type ProfileConfig } from '@/lib/routingProfiles'
+import { systemProfileFor, usePlannerProfileChoices } from './usePlannerProfileChoices'
 import { useAccentColor } from '@/lib/accentColor'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import {
@@ -10,8 +13,9 @@ import {
   predicatesMatch,
   type ActivityModifierState,
   type ModifierFilters,
+  type SportPredicate,
 } from '@/lib/sportPredicates'
-import { routeSportOptions } from '@/lib/sportTaxonomy'
+import { normalizeSportTuple, routeSportOptions } from '@/lib/sportTaxonomy'
 import { useToast } from '@/lib/toast'
 import { distanceFromDisplayValue, distanceInputUnit, distanceToDisplayValue } from '@/lib/units'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -91,17 +95,121 @@ export function requiredCyclingSubTypeForBroadSelection(profile: RoutingProfileE
   return pred?.sub_type ?? null
 }
 
+function profilePredicates(profile?: Pick<ProfileConfig, 'predicates' | 'sport_types'>): SportPredicate[] | undefined {
+  if (profile?.predicates?.length) return profile.predicates
+  if (!profile?.sport_types?.length) return undefined
+  return profile.sport_types.map(raw => {
+    const { sportType, subType } = normalizeSportTuple(raw)
+    return { sport: sportType, sub_type: subType || undefined }
+  })
+}
+
+function matchingProfiles(
+  allProfiles: RoutingProfileEntry[],
+  sportType: string,
+  subType: string | undefined,
+  isElectric: boolean,
+) {
+  const modifierState: ActivityModifierState = {
+    is_electric: isElectric,
+    is_indoor: false,
+    is_virtual: false,
+    is_commute: false,
+  }
+
+  // Filter profiles by selected sport tuple.
+  const strictProfiles = allProfiles.filter(
+    p =>
+      predicatesMatch(profilePredicates(p) ?? [], sportType, subType) &&
+      modifiersMatch(p.modifier_filters, modifierState),
+  )
+  const advisoryProfiles: RoutingProfileEntry[] =
+    sportType === 'cycling' && !subType
+      ? allProfiles.filter(
+          p =>
+            !strictProfiles.some(strict => strict.id === p.id) &&
+            requiredCyclingSubTypeForBroadSelection(p) !== null &&
+            modifiersMatch(p.modifier_filters, modifierState),
+        )
+      : []
+  return [...strictProfiles, ...advisoryProfiles]
+}
+
+function useSuggestionChoices(
+  plannerProfile: ProfileConfig | undefined,
+  selectedProfile: string,
+  chosenSport: SportPredicate | undefined,
+  isElectric: boolean,
+) {
+  const { t } = useTranslation()
+  const { badRouterProfiles } = usePlannerProfileChoices()
+  const base = systemProfileFor(badRouterProfiles, plannerProfile?.profile)
+  // The catalogue can arrive after the dialog opens. An explicit choice always wins.
+  const predicates = profilePredicates(plannerProfile) ?? profilePredicates(base)
+  const sport = chosenSport ?? predicates?.[0]
+  const sportType = sport?.sport ?? 'cycling'
+  const subType = sport?.sub_type || undefined
+  // The route may still have the settings of an edited or deleted catalogue entry.
+  const current =
+    plannerProfile && base && profileSnapshot(plannerProfile)
+      ? {
+          ...base,
+          id: 'planner',
+          name: t('routePlanner.suggestion.plannerSettings'),
+          predicates,
+          sport_types: plannerProfile.sport_types ?? [],
+          modifier_filters: plannerProfile.modifier_filters ?? base.modifier_filters,
+        }
+      : undefined
+
+  const filteredProfiles = matchingProfiles(
+    current ? [current, ...badRouterProfiles] : badRouterProfiles,
+    sportType,
+    subType,
+    isElectric,
+  )
+  const selectedProfileEntry =
+    filteredProfiles.find(p => p.id === selectedProfile) ??
+    filteredProfiles.find(p => p === current) ??
+    filteredProfiles.find(p => p === base) ??
+    filteredProfiles[0]
+  const trekking = systemProfileFor(
+    filteredProfiles.filter(p => p !== current),
+    'trekking',
+  )
+  return {
+    sportType,
+    subType,
+    filteredProfiles,
+    selectedProfileEntry,
+    trekking,
+    snapshot: selectedProfileEntry === current ? plannerProfile : undefined,
+  }
+}
+
+function suggestionSelection(entry: RoutingProfileEntry, snapshot?: ProfileConfig) {
+  if (snapshot) return { profile: snapshot.profile, profile_config: routingValues(snapshot) }
+  return entry.source === 'system' ? { profile: entry.base_profile } : { profile_id: entry.id }
+}
+
 export interface RouteSuggestionDialogProps {
   /** Start coordinate as [lng, lat] — either first planner waypoint or current map center */
   start: [number, number]
   /** Optional label shown in header when start is a user-placed waypoint (falls back to map-position wording otherwise) */
   startLabel?: string
+  plannerProfile?: ProfileConfig
   onClose: () => void
   /** Called with the returned route suggestion response */
   onResult: (response: RouteSuggestionResponse) => void
 }
 
-export default function RouteSuggestionDialog({ start, startLabel, onClose, onResult }: RouteSuggestionDialogProps) {
+export default function RouteSuggestionDialog({
+  start,
+  startLabel,
+  plannerProfile,
+  onClose,
+  onResult,
+}: RouteSuggestionDialogProps) {
   const { t, i18n } = useTranslation()
   const { accent } = useAccentColor()
   const { addToast } = useToast()
@@ -121,9 +229,8 @@ export default function RouteSuggestionDialog({ start, startLabel, onClose, onRe
   const [distanceInput, setDistanceInput] = useState(() => formatDistanceInputValue(DEFAULT_TARGET_DISTANCE_M))
 
   // Sport + Profile selection
-  const [sportType, setSportType] = useState('cycling')
-  const [subType, setSubType] = useState<string | undefined>(undefined)
-  const [isElectric, setIsElectric] = useState(false)
+  const [chosenSport, setChosenSport] = useState<SportPredicate>()
+  const [isElectric, setIsElectric] = useState(plannerProfile?.modifier_filters?.is_electric ?? false)
   const [selectedProfile, setSelectedProfile] = useState<string>('')
   const [profileSportOverride, setProfileSportOverride] = useState(false)
 
@@ -148,49 +255,13 @@ export default function RouteSuggestionDialog({ start, startLabel, onClose, onRe
     setDistanceInput(formatDistanceInputValue(distanceM))
   }, [distanceM, unitOptions.units, distanceDisplayDigits])
 
-  // Load routing profiles
-  const { data: profilesData } = useQuery({
-    queryKey: ['routing-profiles'],
-    queryFn: fetchAllProfiles,
-    staleTime: 60_000,
-  })
-
-  const modifierState: ActivityModifierState = {
-    is_electric: isElectric,
-    is_indoor: false,
-    is_virtual: false,
-    is_commute: false,
-  }
+  const { sportType, subType, filteredProfiles, selectedProfileEntry, trekking, snapshot } = useSuggestionChoices(
+    plannerProfile,
+    selectedProfile,
+    chosenSport,
+    isElectric,
+  )
   const requestModifiers: ModifierFilters | undefined = isElectric ? { is_electric: true } : undefined
-
-  // Filter profiles by selected sport tuple.
-  const allProfiles = profilesData?.profiles.filter(p => p.engine !== 'brouter') ?? []
-  const strictProfiles: RoutingProfileEntry[] = allProfiles.filter(p => {
-    const predicateMatch = p.predicates
-      ? predicatesMatch(p.predicates, sportType, subType)
-      : p.sport_types.includes(sportType)
-    return predicateMatch && modifiersMatch(p.modifier_filters, modifierState)
-  })
-  const advisoryProfiles: RoutingProfileEntry[] =
-    sportType === 'cycling' && !subType
-      ? allProfiles.filter(
-          p =>
-            !strictProfiles.some(strict => strict.name === p.name) &&
-            requiredCyclingSubTypeForBroadSelection(p) !== null &&
-            modifiersMatch(p.modifier_filters, modifierState),
-        )
-      : []
-  const filteredProfiles = [...strictProfiles, ...advisoryProfiles]
-
-  // Auto-select first matching profile when sport changes (or when profiles load)
-  const effectiveProfile = (() => {
-    if (filteredProfiles.length === 0) return selectedProfile
-    if (selectedProfile && filteredProfiles.some(p => p.name === selectedProfile)) return selectedProfile
-    return filteredProfiles[0]?.name ?? ''
-  })()
-
-  // Determine base_profile for current selection (for SAC/MTB scale display)
-  const selectedProfileEntry = filteredProfiles.find(p => p.name === effectiveProfile)
   const selectedProfileRequiresCyclingSubType = selectedProfileEntry
     ? requiredCyclingSubTypeForBroadSelection(selectedProfileEntry)
     : null
@@ -205,8 +276,7 @@ export default function RouteSuggestionDialog({ start, startLabel, onClose, onRe
 
   const handleSportChange = (key: string) => {
     const [sport, sub = ''] = key.split('::')
-    setSportType(sport)
-    setSubType(sub || undefined)
+    setChosenSport({ sport, sub_type: sub || undefined })
     if (sport !== 'cycling') setIsElectric(false)
     setProfileSportOverride(false)
     setSelectedProfile('') // reset so auto-select kicks in
@@ -229,7 +299,7 @@ export default function RouteSuggestionDialog({ start, startLabel, onClose, onRe
   }
 
   const mutation = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       const params: RouteSuggestionParams = {
         start,
         round_trip: true,
@@ -237,7 +307,7 @@ export default function RouteSuggestionDialog({ start, startLabel, onClose, onRe
         sport_type: sportType,
         sub_type: subType,
         modifiers: requestModifiers,
-        profile: effectiveProfile,
+        ...suggestionSelection(selectedProfileEntry, snapshot),
         profile_sport_override: profileSportOverride || undefined,
         landscape_prefs: {
           forest,
@@ -250,7 +320,10 @@ export default function RouteSuggestionDialog({ start, startLabel, onClose, onRe
         max_sac_scale: showSacScale && maxSacScale > 0 ? maxSacScale : undefined,
         max_mtb_scale: showMtbScale && maxMtbScale >= 0 ? maxMtbScale : undefined,
       }
-      return suggestRoute(params)
+      const result = await suggestRoute(params)
+      // A detached snapshot never needs a catalogue lookup. Keep its selection for the planner.
+      if (!snapshot?.profile_id) return result
+      return { ...result, suggestions: result.suggestions.map(s => ({ ...s, profile_id: snapshot.profile_id })) }
     },
     onSuccess: response => {
       setLastCoverageAvailable(response.coverage_available)
@@ -261,7 +334,7 @@ export default function RouteSuggestionDialog({ start, startLabel, onClose, onRe
       addToast({
         type: 'error',
         title: t('routePlanner.suggestion.toastFailed'),
-        message: String(err),
+        message: refusalDetail(err) ?? String(err),
         duration: 0,
       })
     },
@@ -352,7 +425,7 @@ export default function RouteSuggestionDialog({ start, startLabel, onClose, onRe
           ) : (
             <select
               id="rsd-profile"
-              value={effectiveProfile}
+              value={selectedProfileEntry?.id}
               onChange={e => {
                 setSelectedProfile(e.target.value)
                 setProfileSportOverride(false)
@@ -360,28 +433,12 @@ export default function RouteSuggestionDialog({ start, startLabel, onClose, onRe
               className="w-full px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm text-neutral-900 dark:text-neutral-50 focus:outline-none focus:ring-2"
               style={{ '--tw-ring-color': accent.shade400 } as React.CSSProperties}
             >
-              <optgroup label="BadRouter">
-                {filteredProfiles
-                  .filter(p => p.engine !== 'brouter')
-                  .map(p => (
-                    <option key={p.name} value={p.name}>
-                      {p.name}
-                      {p.source === 'user' ? ` (${t('routePlanner.suggestion.customProfile')})` : ''}
-                    </option>
-                  ))}
-              </optgroup>
-              {filteredProfiles.some(p => p.engine === 'brouter') && (
-                <optgroup label="BRouter">
-                  {filteredProfiles
-                    .filter(p => p.engine === 'brouter')
-                    .map(p => (
-                      <option key={p.name} value={p.name}>
-                        {p.name}
-                        {p.source === 'user' ? ` (${t('routePlanner.suggestion.customProfile')})` : ''}
-                      </option>
-                    ))}
-                </optgroup>
-              )}
+              {filteredProfiles.map(p => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                  {p.source === 'user' ? ` (${t('routePlanner.suggestion.customProfile')})` : ''}
+                </option>
+              ))}
             </select>
           )}
         </div>
@@ -401,7 +458,7 @@ export default function RouteSuggestionDialog({ start, startLabel, onClose, onRe
               <button
                 type="button"
                 onClick={() => {
-                  setSubType(selectedProfileRequiresCyclingSubType || undefined)
+                  setChosenSport({ sport: sportType, sub_type: selectedProfileRequiresCyclingSubType || undefined })
                   setProfileSportOverride(false)
                 }}
                 className="text-left rounded-md border border-amber-300 dark:border-amber-800 px-2 py-1.5 text-xs text-amber-900 dark:text-amber-100 hover:bg-amber-100 dark:hover:bg-amber-900/40 cursor-pointer"
@@ -410,16 +467,18 @@ export default function RouteSuggestionDialog({ start, startLabel, onClose, onRe
                   subType: selectedProfileRequiresCyclingSubType,
                 })}
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedProfile('trekking')
-                  setProfileSportOverride(false)
-                }}
-                className="text-left rounded-md border border-amber-300 dark:border-amber-800 px-2 py-1.5 text-xs text-amber-900 dark:text-amber-100 hover:bg-amber-100 dark:hover:bg-amber-900/40 cursor-pointer"
-              >
-                {t('routePlanner.suggestion.profileDecision.useTrekking')}
-              </button>
+              {trekking && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedProfile(trekking.id)
+                    setProfileSportOverride(false)
+                  }}
+                  className="text-left rounded-md border border-amber-300 dark:border-amber-800 px-2 py-1.5 text-xs text-amber-900 dark:text-amber-100 hover:bg-amber-100 dark:hover:bg-amber-900/40 cursor-pointer"
+                >
+                  {t('routePlanner.suggestion.profileDecision.useTrekking')}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setProfileSportOverride(true)}

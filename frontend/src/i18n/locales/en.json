@@ -2927,6 +2927,7 @@
       "sport": "Sport",
       "routingProfile": "Routing profile",
       "noProfiles": "No profiles found for this sport",
+      "plannerSettings": "Current planner settings",
       "customProfile": "custom profile",
       "profileDecision": {
         "noSubtype": "This route selection has no specific Cycling subtype.",

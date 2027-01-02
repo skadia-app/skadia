@@ -134,6 +134,20 @@ describe('the routing profile of an accepted suggestion', () => {
     expect(result.current.profile.config).toEqual({ profile: 'mtb', uphill_cost: 9 })
   })
 
+  it('keeps the actual suggestion settings over earlier settings with the same base', async () => {
+    const { result } = await renderReady()
+    act(() => result.current.profile.setAndRecalculate({ profile: 'mtb', max_mtb_scale: 3 }))
+    const suggestion = {
+      ...ride(),
+      profile_id: 'own',
+      profile_config: { profile: 'mtb', max_mtb_scale: 1, path_cost: 2 },
+    }
+    act(() => result.current.loadSuggestion(suggestion))
+    expect(result.current.profile.config).toMatchObject({ ...suggestion.profile_config, profile_id: 'own' })
+    await act(async () => result.current.addWaypoint([1, 2]))
+    expect(computeInternalRouteMock.mock.lastCall?.[2]).toEqual(suggestion.profile_config)
+  })
+
   it('is used for further legs and saved with the route', async () => {
     const { createRoute } = await import('@/api/routes')
     const { result } = await renderReady()

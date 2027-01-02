@@ -225,10 +225,17 @@ export function sportOf(route: PlannedRoute) {
   } satisfies Partial<RoutePlannerState>
 }
 
-export function plannerProfile(s: Pick<RoutePlannerState, 'routingEngine' | 'profileConfig' | 'brouterProfile'>) {
+type ProfileSelection = Pick<RoutePlannerState, 'routingEngine' | 'profileConfig' | 'brouterProfile'>
+
+function plannerProfileKey(s: ProfileSelection) {
+  return s.routingEngine === 'brouter' ? s.brouterProfile : s.profileConfig.profile
+}
+
+export function plannerProfile(s: ProfileSelection) {
   const routing_engine = s.routingEngine
-  if (routing_engine === 'brouter') return { profile: s.brouterProfile, routing_engine }
-  return { profile: s.profileConfig.profile, routing_engine, routing_profile: profileSnapshot(s.profileConfig) }
+  const profile = plannerProfileKey(s)
+  if (routing_engine === 'brouter') return { profile, routing_engine }
+  return { profile, routing_engine, routing_profile: profileSnapshot(s.profileConfig) }
 }
 
 /** What the planned route is used for, as far as it is known. */
@@ -241,10 +248,9 @@ export interface RouteUse {
 }
 
 export function routeUse(s: RoutePlannerState): RouteUse {
-  const { profile } = plannerProfile(s)
   return {
     routing_engine: s.routingEngine,
-    profile: s.substituteProfiles[s.routingEngine] ? '' : profile,
+    profile: s.substituteProfiles[s.routingEngine] ? '' : plannerProfileKey(s),
     sport_type: s.hasOwnSport ? s.sportType : '',
   }
 }
