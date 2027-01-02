@@ -6578,7 +6578,7 @@
     },
     "photo": {
       "title": "Dimensione anteprima foto",
-      "description": "Risoluzione massima per le viste galleria. Un'immagine di anteprima separata viene creata solo se l'originale è più grande.",
+      "description": "Lato più lungo dell'immagine di anteprima. Valori più grandi mostrano più dettagli sugli schermi grandi, ma richiedono più spazio di archiviazione. “Originale” mostra la foto stessa.",
       "settingSaved": "Impostazione salvata",
       "previewGenerationStarted": "Generazione anteprime e thumbnail avviata",
       "previewGenerationPartialFailure": "La generazione è stata avviata solo parzialmente",
@@ -6593,8 +6593,9 @@
       "recomputeEmbeddings": "Reindicizza ricerca immagini",
       "recomputeEmbeddingsDescription": "Calcola embedding AI per tutte le foto (abilita la ricerca semantica per contenuto).",
       "previewSizes": {
-        "wqhd": "WQHD",
-        "4k": "4K",
+        "1080p": "1920 px",
+        "wqhd": "2560 px",
+        "4k": "3840 px",
         "original": "Originale"
       }
     },

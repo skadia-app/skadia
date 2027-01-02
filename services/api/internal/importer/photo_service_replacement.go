@@ -28,8 +28,7 @@ type replaceActivityPhotoOriginalRequest struct {
 	videoMeta    *imageutil.VideoMeta
 	settings     *model.EnrichmentSettings
 	opts         PhotoProcessOptions
-	thumbData    []byte
-	previewData  []byte
+	copies       photoRenditions
 }
 
 func (s *Service) replaceActivityPhotoOriginal(ctx context.Context, req replaceActivityPhotoOriginalRequest) (*PhotoResult, error) {
@@ -49,7 +48,7 @@ func (s *Service) replaceActivityPhotoOriginal(ctx context.Context, req replaceA
 
 	// Generate before changing the original, so cancellation cannot commit a
 	// replacement whose prepared derivatives have already been discarded.
-	req.thumbData, req.previewData = buildActivityPhotoDerivatives(ctx, req.photoBytes, req.contentType, fileExtFromContentType(req.contentType, req.meta.OriginalFilename), videoMeta, req.settings)
+	req.copies = renderPhotoCopies(ctx, req.photoBytes, req.contentType, fileExtFromContentType(req.contentType, req.meta.OriginalFilename), videoMeta, req.settings)
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("prepare replacement derivatives: %w", err)
 	}
@@ -178,7 +177,14 @@ func (s *Service) finishReplacedPhotoStorage(ctx context.Context, req replaceAct
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		thumbID, previewID := s.storeActivityPhotoDerivatives(ctx, req.userID, req.photoID, req.fileHash, req.thumbData, req.previewData)
+		thumbID, previewID := s.storeActivityPhotoDerivatives(ctx, req.userID, req.photoID, req.fileHash, req.copies.thumb, req.copies.preview)
+		// Where the new original needs no copy, it takes the place of the old one.
+		if req.copies.noThumb {
+			thumbID = newFileID
+		}
+		if req.copies.noPreview {
+			previewID = newFileID
+		}
 		s.archivePreviousPhotoDerivatives(ctx, req.userID, req.photoID, "thumb", thumbID)
 		s.archivePreviousPhotoDerivatives(ctx, req.userID, req.photoID, "preview", previewID)
 

@@ -22,6 +22,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment/geocoding"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/imageutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
@@ -754,6 +755,9 @@ type enrichmentSettingsResponse struct {
 }
 
 func (h *Handler) enrichmentSettingsResponse(s *model.EnrichmentSettings) enrichmentSettingsResponse {
+	if !imageutil.IsPreviewSize(s.PhotoPreviewSize) {
+		s.PhotoPreviewSize = imageutil.PreviewSizeWQHD // as it is used
+	}
 	out := enrichmentSettingsResponse{EnrichmentSettings: s}
 	if raw := h.geoSearchOnlineURL(); raw != "" {
 		out.GeosearchOnlineAvailable = true
@@ -818,8 +822,14 @@ func (h *Handler) UpdateEnrichmentSettings(w http.ResponseWriter, r *http.Reques
 	if settings.VideoClipFrames < 1 {
 		settings.VideoClipFrames = 4
 	}
-	if settings.PhotoPreviewSize == "" {
-		settings.PhotoPreviewSize = "wqhd"
+	// A size that is sent must be a known one or empty for the default. An
+	// unknown stored one counts as the default and must not block other changes.
+	if !imageutil.IsPreviewSize(settings.PhotoPreviewSize) {
+		if _, sent := rawPatch["photo_preview_size"]; sent && settings.PhotoPreviewSize != "" {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid photo_preview_size", r.URL.Path)
+			return
+		}
+		settings.PhotoPreviewSize = imageutil.PreviewSizeWQHD
 	}
 	if settings.AutoTitleDisplayPolicy == "" {
 		settings.AutoTitleDisplayPolicy = "source_unless_generic"

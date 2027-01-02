@@ -47,12 +47,25 @@ func (h *Handler) DeleteActivities(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, response)
 }
 
+// activityFiles are the files to remove once their activities are deleted.
+type activityFiles struct {
+	ids    []string
+	photos []string // photos of the activities, which can still get new copies
+}
+
 // Collect the originals of the selected activities, including earlier versions.
-func (h *Handler) collectBulkActivityFiles(ctx context.Context, q database.Querier, userID string, ids []string) ([]string, error) {
+func (h *Handler) collectBulkActivityFiles(ctx context.Context, q database.Querier, userID string, ids []string) (files activityFiles, err error) {
 	if h.ShadowFS == nil {
-		return nil, nil
+		return files, nil
 	}
-	rows, err := q.Query(ctx, `WITH RECURSIVE selected AS (
+	rows, err := q.Query(ctx, `SELECT id::text FROM activity_photos WHERE user_id = $1 AND activity_id = ANY($2::uuid[])`, userID, ids)
+	if err != nil {
+		return files, err
+	}
+	if files.photos, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+		return files, err
+	}
+	rows, err = q.Query(ctx, `WITH RECURSIVE selected AS (
 		SELECT id, file_id, sidecar_file_id FROM activities WHERE user_id = $1 AND id = ANY($2::uuid[])
 	), photos AS (
 		SELECT id, file_id FROM activity_photos WHERE user_id = $1 AND activity_id IN (SELECT id FROM selected)
@@ -99,16 +112,17 @@ func (h *Handler) collectBulkActivityFiles(ctx context.Context, q database.Queri
 	) all_files
 	ORDER BY id`, userID, ids)
 	if err != nil {
-		return nil, err
+		return files, err
 	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
+	files.ids, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	return files, err
 }
 
 // cleanupBulkActivityFiles runs after commit. Each file is checked again under
 // its row lock before deletion; files still referenced by surviving records are
 // retained without error.
-func (h *Handler) cleanupBulkActivityFiles(ctx context.Context, userID string, fileIDs []string) bool {
-	if h.ShadowFS == nil || len(fileIDs) == 0 {
+func (h *Handler) cleanupBulkActivityFiles(ctx context.Context, userID string, files activityFiles) bool {
+	if h.ShadowFS == nil || len(files.ids) == 0 && len(files.photos) == 0 {
 		return false
 	}
 	// The committed delete and its gear refresh may have used up the caller's
@@ -123,8 +137,10 @@ func (h *Handler) cleanupBulkActivityFiles(ctx context.Context, userID string, f
 	cleanupFS, _ := h.ShadowFS.(interface {
 		DeleteWithCleanup(context.Context, string, string) (bool, error)
 	})
-	// A deletion can hand photos to a recording that remains.
-	remaining, err := database.FilesWithoutPhoto(ctx, h.DB.Pool, userID, fileIDs)
+	// Thumbnails and previews made since the files were collected go as well.
+	// Recreating discards later ones itself, as the photo is gone. An import does not.
+	// A deletion can also hand photos to a recording that remains.
+	remaining, err := database.FilesWithoutPhoto(ctx, h.DB.Pool, userID, files.ids, files.photos)
 	if err != nil {
 		slog.Warn("bulk delete activities: file cleanup discovery failed", "error", err)
 		return true

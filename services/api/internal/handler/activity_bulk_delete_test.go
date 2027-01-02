@@ -238,7 +238,7 @@ func TestActivityDeleteFileCleanupRenewsExpiredDeadline(t *testing.T) {
 			t.Errorf("cleanup must have a live, bounded deadline, remaining = %v", remaining)
 		}
 	}}
-	if pending := f.h.cleanupBulkActivityFiles(expired, f.user, []string{fileID}); pending || !cleaned {
+	if pending := f.h.cleanupBulkActivityFiles(expired, f.user, activityFiles{ids: []string{fileID}}); pending || !cleaned {
 		t.Fatalf("cleanup with expired delete context: pending = %t, file reached storage = %t", pending, cleaned)
 	}
 	var registered bool

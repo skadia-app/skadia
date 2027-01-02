@@ -50,46 +50,42 @@ func TestInspectActivityPhotoStillImage(t *testing.T) {
 	}
 }
 
-func TestActivityPhotoStillDerivatives(t *testing.T) {
+func TestPhotoCopiesFollowPreviewSetting(t *testing.T) {
 	data := syntheticPhotoMediaJPEG(t, 4096, 128)
-	meta := PhotoMetadata{OriginalFilename: "sample.jpg", ContentType: "image/jpeg"}
-	media := inspectActivityPhoto(context.Background(), data, meta)
 	for _, tc := range []struct {
-		settings                    *model.EnrichmentSettings
-		previewWidth, previewHeight int
+		settings     *model.EnrichmentSettings
+		previewWidth int // 0: the original serves as the preview
 	}{
-		{nil, 2048, 64}, {&model.EnrichmentSettings{}, 2560, 80},
-		{&model.EnrichmentSettings{PhotoPreviewSize: "invalid"}, 2560, 80},
-		{&model.EnrichmentSettings{PhotoPreviewSize: "original"}, 2048, 64},
-		{&model.EnrichmentSettings{PhotoPreviewSize: "4k"}, 3840, 120},
+		{nil, 2560}, {&model.EnrichmentSettings{}, 2560},
+		{&model.EnrichmentSettings{PhotoPreviewSize: "invalid"}, 2560},
+		{&model.EnrichmentSettings{PhotoPreviewSize: "1080p"}, 1920},
+		{&model.EnrichmentSettings{PhotoPreviewSize: "4k"}, 3840},
+		{&model.EnrichmentSettings{PhotoPreviewSize: "original"}, 0},
 	} {
-		settings := tc.settings
-		thumb, preview := buildNewActivityPhotoDerivatives(context.Background(), data, meta, media, settings)
-		storedThumb, storedPreview := buildActivityPhotoDerivatives(context.Background(), data, media.contentType, media.ext, nil, settings)
-		if !bytes.Equal(thumb, storedThumb) || !bytes.Equal(preview, storedPreview) {
-			t.Fatal("new/replacement derivatives diverged")
+		copies := renderPhotoCopies(context.Background(), data, "image/jpeg", ".jpg", nil, tc.settings)
+		if w, h := decodePhotoDimensions(context.Background(), copies.thumb, ".jpg"); w != 200 || h != 6 {
+			t.Fatalf("%+v: thumbnail = %dx%d", tc.settings, w, h)
 		}
-		for _, tc := range []struct {
-			data          []byte
-			width, height int
-		}{{thumb, 200, 6}, {preview, tc.previewWidth, tc.previewHeight}} {
-			config, _, err := image.DecodeConfig(bytes.NewReader(tc.data))
-			if err != nil {
-				t.Fatal(err)
+		if tc.previewWidth == 0 {
+			if copies.preview != nil || !copies.noPreview {
+				t.Fatalf("%+v: made a preview", tc.settings)
 			}
-			if config.Width != tc.width || config.Height != tc.height {
-				t.Fatalf("derivative dimensions = %dx%d, want %dx%d", config.Width, config.Height, tc.width, tc.height)
-			}
+			continue
+		}
+		if w, h := decodePhotoDimensions(context.Background(), copies.preview, ".jpg"); w != tc.previewWidth || h != tc.previewWidth/32 || copies.noPreview {
+			t.Fatalf("%+v: preview = %dx%d, none needed %t", tc.settings, w, h, copies.noPreview)
 		}
 	}
 }
 
-func TestActivityPhotoDerivativesDoNotUpscale(t *testing.T) {
-	data := syntheticPhotoMediaJPEG(t, 64, 32)
-	meta := PhotoMetadata{OriginalFilename: "sample.jpg", ContentType: "image/jpeg"}
-	thumb, preview := buildNewActivityPhotoDerivatives(context.Background(), data, meta, inspectActivityPhoto(context.Background(), data, meta), nil)
-	if thumb != nil || preview != nil {
-		t.Fatal("small images must preserve nil derivatives")
+func TestPhotoCopiesTellSmallFromBroken(t *testing.T) {
+	small := renderPhotoCopies(context.Background(), syntheticPhotoMediaJPEG(t, 64, 32), "image/jpeg", ".jpg", nil, nil)
+	if small.thumb != nil || small.preview != nil || !small.noThumb || !small.noPreview {
+		t.Fatalf("small photo: %+v", small)
+	}
+	broken := renderPhotoCopies(context.Background(), []byte("no image"), "image/jpeg", ".jpg", nil, nil)
+	if broken.thumb != nil || broken.preview != nil || broken.noThumb || broken.noPreview {
+		t.Fatalf("broken photo: %+v", broken)
 	}
 }
 
@@ -103,16 +99,6 @@ func TestPhotoExtensionSelection(t *testing.T) {
 	} {
 		if got := fileExtFromContentType(tc.contentType, tc.filename); got != tc.ext {
 			t.Errorf("extension(%s) = %s", tc.filename, got)
-		}
-	}
-	for _, ct := range []string{"image/heic", "image/heif", "image/jxl", "image/avif"} {
-		if !usesFFmpegStillPipeline(ct) {
-			t.Errorf("missing ffmpeg still type %s", ct)
-		}
-	}
-	for _, ct := range []string{"image/jpeg", "image/png", "video/mp4", ""} {
-		if usesFFmpegStillPipeline(ct) {
-			t.Errorf("unexpected ffmpeg still type %s", ct)
 		}
 	}
 }

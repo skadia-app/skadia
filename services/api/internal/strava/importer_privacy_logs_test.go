@@ -411,7 +411,7 @@ func TestStravaStorageAndMediaDiagnostics(t *testing.T) {
 		t.Errorf("safe gear error in history: %d %v", count, err)
 	}
 	records := logs.snapshot()
-	for _, msg := range []string{"importer: ffprobe failed", "importer: ffmpeg video thumbnail failed", "importer: ffmpeg video preview failed", "strava: unmapped sport type", "strava activities: gear not found for activity assignment"} {
+	for _, msg := range []string{"importer: ffprobe failed", "importer: photo rendition failed", "strava: unmapped sport type", "strava activities: gear not found for activity assignment"} {
 		if !slices.ContainsFunc(records, func(r structuredLogRecord) bool { return r.msg == msg }) {
 			t.Errorf("missing log %q", msg)
 		}

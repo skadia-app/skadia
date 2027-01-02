@@ -6,8 +6,6 @@ DELETE FROM activity_enrichments;
 DELETE FROM best_efforts;
 UPDATE user_files SET status = 'archived' WHERE file_type IN ('thumb', 'preview');
 UPDATE activities SET timezone = NULL, sunrise_at = NULL, sunset_at = NULL, max_heart_rate = 171, avg_heart_rate = 141, visited_country_codes = '{XA}';
--- An imported picture names its photo.
-UPDATE user_files f SET parent_type = 'photo', parent_id = p.id FROM activity_photos p WHERE p.file_id = f.id;
 UPDATE activity_photos SET phash = NULL, width = NULL, clip_embedding_error = 'embedding_failed', clip_embedding_error_file_id = file_id, clip_embedding_error_file_updated_at = now();
 -- A mask hides every size that is not negative.
 UPDATE user_files SET has_sidecar = false, size_bytes = -1 WHERE file_type = 'activity';

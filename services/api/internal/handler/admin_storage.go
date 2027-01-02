@@ -3,11 +3,9 @@
 package handler
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -20,7 +18,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
-	"github.com/skadia-app/skadia/services/api/internal/imageutil"
+	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -327,24 +325,7 @@ func (h *Handler) writeMissingThumbnail(ctx context.Context, row database.FileBa
 	if pending, err := h.DB.ThumbnailPending(ctx, row); err != nil || !pending {
 		return err
 	}
-	rc, err := h.ShadowFS.Get(ctx, row.UserID, row.FileID)
-	if err != nil {
-		return err
-	}
-	data, err := io.ReadAll(rc)
-	rc.Close()
-	if err != nil {
-		return err
-	}
-	thumbData, err := imageutil.Resize(data, 200, 200, 80)
-	if err != nil {
-		return err
-	}
-	if thumbData == nil {
-		return errors.New("thumbnail backfill: image did not resize")
-	}
-	_, err = h.ShadowFS.Put(ctx, shadowfs.PhotoDerivative(row.UserID, row.ParentID, row.FileID, "thumb", thumbData), bytes.NewReader(thumbData))
-	return err
+	return h.ImportService.RefreshPhotoRendition(ctx, row.UserID, row.ParentID, importer.PhotoThumb)
 }
 
 var errIncompletePhotoLocation = errors.New("incomplete photo location")

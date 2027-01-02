@@ -6578,7 +6578,7 @@
     },
     "photo": {
       "title": "Photo preview size",
-      "description": "Maximum resolution for gallery views. A separate preview image is created only when the original is larger.",
+      "description": "Longest image side of the preview. Larger values show more detail on large screens but need more storage. “Original” shows the photo itself.",
       "settingSaved": "Setting saved",
       "previewGenerationStarted": "Preview and thumbnail generation started",
       "previewGenerationPartialFailure": "Generation could only be started partially",
@@ -6593,8 +6593,9 @@
       "recomputeEmbeddings": "Reindex image search",
       "recomputeEmbeddingsDescription": "Computes AI embeddings for all photos (enables semantic content search).",
       "previewSizes": {
-        "wqhd": "WQHD",
-        "4k": "4K",
+        "1080p": "1920 px",
+        "wqhd": "2560 px",
+        "4k": "3840 px",
         "original": "Original"
       }
     },

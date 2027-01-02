@@ -16,6 +16,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
+	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/migrate"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -73,6 +74,7 @@ func TestStorageWorkAccounts(t *testing.T) {
 		ShadowFS: shadowfs.NewUnifiedShadowFS(pool, local, nil, "local", base, shadowfs.NewSchemaRenderer(), nil, 0, "", "", ""),
 		Config:   &HandlerConfig{StorageBackend: "local", LibraryBasePath: base, LocalBE: local},
 	}
+	h.ImportService = importer.NewService(h.DB, h.ShadowFS, nil)
 	jobs := dbaccount.System(t.Context(), dbaccount.Jobs)
 	start := func(handler http.HandlerFunc, wantStatus int, total int64) {
 		t.Helper()
@@ -108,7 +110,7 @@ func TestStorageWorkAccounts(t *testing.T) {
 	data := jpegPatternTestImage(t, 256, 256, 85)
 	media, err := h.ShadowFS.Put(owner, shadowfs.FileEntry{
 		UserID: second, FileType: "media", FileName: "photo.jpg",
-		ContentType: "image/jpeg", SizeBytes: int64(len(data)), ParentType: new("photo"), ParentID: &photoID,
+		ContentType: "image/jpeg", SizeBytes: int64(len(data)), ParentType: new("activity"), ParentID: new(uuid.NewString()),
 	}, bytes.NewReader(data))
 	if err != nil {
 		t.Fatal(err)

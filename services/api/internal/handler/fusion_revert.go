@@ -48,7 +48,7 @@ func (h *Handler) RevertFusion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.DB.FinishActivityDeletion(revertCtx, reverted.deletion)
-	if h.cleanupBulkActivityFiles(revertCtx, userID, reverted.fileIDs) {
+	if h.cleanupBulkActivityFiles(revertCtx, userID, reverted.files) {
 		// The rows are gone, so there is nothing left to repeat.
 		slog.Warn("revert-fusion: file cleanup after commit incomplete", "id", id)
 	}
@@ -89,7 +89,7 @@ func (h *Handler) checkFusionResult(w http.ResponseWriter, r *http.Request, user
 type revertedFusion struct {
 	sourceIDs []string
 	deletion  database.ActivityDeletion
-	fileIDs   []string // files of the deleted result
+	files     activityFiles // of the deleted result
 }
 
 // Restore the sources and delete the result in one transaction, so a failure
@@ -149,7 +149,7 @@ func (h *Handler) revertFusionRows(ctx context.Context, w http.ResponseWriter, r
 	}
 	// This includes the photos, which the deletion returns to the sources. The
 	// cleanup keeps the files of photos that still exist.
-	if reverted.fileIDs, err = h.collectBulkActivityFiles(ctx, tx, userID, []string{id}); err != nil {
+	if reverted.files, err = h.collectBulkActivityFiles(ctx, tx, userID, []string{id}); err != nil {
 		slog.Error("revert-fusion: collect files failed", "merged_id", id, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list activity files", r.URL.Path)
 		return reverted, false

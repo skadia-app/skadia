@@ -6578,7 +6578,7 @@
     },
     "photo": {
       "title": "Foto-Vorschaugröße",
-      "description": "Maximale Auflösung für Galerie-Ansichten. Nur wenn das Original größer ist, wird ein separates Vorschau-Bild erstellt.",
+      "description": "Längste Bildseite der Vorschau. Größere Werte zeigen auf großen Bildschirmen mehr Details, brauchen aber mehr Speicher. „Original“ zeigt das Foto selbst.",
       "settingSaved": "Einstellung gespeichert",
       "previewGenerationStarted": "Vorschau- und Thumbnail-Generierung gestartet",
       "previewGenerationPartialFailure": "Teilweise konnte die Generierung nicht gestartet werden",
@@ -6593,8 +6593,9 @@
       "recomputeEmbeddings": "Bildsuche neu indexieren",
       "recomputeEmbeddingsDescription": "Berechnet KI-Embeddings für alle Fotos (ermöglicht semantische Suche nach Inhalt).",
       "previewSizes": {
-        "wqhd": "WQHD",
-        "4k": "4K",
+        "1080p": "1920 px",
+        "wqhd": "2560 px",
+        "4k": "3840 px",
         "original": "Original"
       }
     },

@@ -6578,7 +6578,7 @@
     },
     "photo": {
       "title": "Taille des aperçus photo",
-      "description": "Résolution maximale pour les vues galerie. Une image d'aperçu séparée est créée seulement si l'original est plus grand.",
+      "description": "Plus grand côté de l'image d'aperçu. Des valeurs plus grandes montrent plus de détails sur les grands écrans, mais demandent plus d'espace de stockage. « Original » affiche la photo elle-même.",
       "settingSaved": "Paramètre enregistré",
       "previewGenerationStarted": "Génération des aperçus et thumbnails démarrée",
       "previewGenerationPartialFailure": "La génération n'a pu démarrer que partiellement",
@@ -6593,8 +6593,9 @@
       "recomputeEmbeddings": "Réindexer la recherche d'images",
       "recomputeEmbeddingsDescription": "Calcule les embeddings IA pour toutes les photos (active la recherche sémantique par contenu).",
       "previewSizes": {
-        "wqhd": "WQHD",
-        "4k": "4K",
+        "1080p": "1920 px",
+        "wqhd": "2560 px",
+        "4k": "3840 px",
         "original": "Original"
       }
     },

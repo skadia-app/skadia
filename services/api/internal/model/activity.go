@@ -723,7 +723,7 @@ type EnrichmentSettings struct {
 	// (database/value_totals.go).
 	EnableValueAutoCorrection bool `json:"enable_value_auto_correction"`
 
-	// Photo preview size: "2048" (default), "4k", or "original" (Migration 000120).
+	// Photo preview size: one of the imageutil.PreviewSize values.
 	PhotoPreviewSize string `json:"photo_preview_size"`
 
 	// Terra incognita buffer radius in meters (default 1000, Migration 000121).

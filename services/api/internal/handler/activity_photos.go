@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -24,7 +23,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
-	"github.com/skadia-app/skadia/services/api/internal/imageutil"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/outbound"
@@ -428,99 +426,18 @@ func (h *Handler) StreamActivityPhotoPreview(w http.ResponseWriter, r *http.Requ
 	httputil.WriteError(w, http.StatusNotFound, "Not Found", "preview not available", r.URL.Path)
 }
 
-// RecomputePhotoPreviews regenerates preview images for all user photos via ShadowFS.
-// For each photo without a preview in user_files, the original is downloaded, resized,
-// and stored as file_type='preview' with parent_type='photo'.
+// RecomputePhotoPreviews makes the previews of all photos of the user anew in
+// the size of the current setting.
 func (h *Handler) RecomputePhotoPreviews(w http.ResponseWriter, r *http.Request) {
-	userID, ok := httputil.RequireUserID(w, r)
-	if !ok {
-		return
-	}
-	if h.ShadowFS == nil {
-		httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "fixed": 0, "message": "ShadowFS not configured"})
-		return
-	}
-
-	photos, err := h.DB.ListAllUserPhotos(r.Context(), userID)
-	if err != nil {
-		slog.Error("recompute previews: list photos failed", "err", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list photos", r.URL.Path)
-		return
-	}
-
-	jobID, err := h.registerJob(r.Context(), userID, "photo_preview_recompute", nil, nil, int64(len(photos)))
-	if err != nil {
-		slog.Error("recompute previews: create job failed", "err", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create job", r.URL.Path)
-		return
-	}
-
-	h.goLocalJob(r.Context(), "photo-previews-recompute", jobID, "photo_preview_recompute", userID, func(ctx context.Context) {
-		fixed := int64(0)
-		for i, photo := range photos {
-			if ctx.Err() != nil {
-				break
-			}
-			_ = h.DB.UpdateBackgroundJobProgress(dbaccount.System(ctx, dbaccount.Jobs), jobID, int64(i+1))
-
-			// Skip if preview already exists in ShadowFS.
-			var exists bool
-			_ = h.DB.Pool.QueryRow(ctx,
-				`SELECT EXISTS(SELECT 1 FROM user_files
-				 WHERE user_id = $1 AND file_type = 'preview'
-				   AND parent_type = 'photo' AND parent_id = $2
-				   AND status = 'active')`,
-				userID, photo.ID,
-			).Scan(&exists)
-			if exists {
-				continue
-			}
-
-			if photo.FileID == nil || *photo.FileID == "" {
-				continue
-			}
-
-			rc, getErr := h.ShadowFS.Get(ctx, userID, *photo.FileID)
-			if getErr != nil {
-				slog.Warn("recompute previews: get original failed", "photo_id", photo.ID, "err", getErr)
-				continue
-			}
-			origData, readErr := io.ReadAll(rc)
-			rc.Close()
-			if readErr != nil {
-				continue
-			}
-
-			previewData := h.generatePreview(origData, photo.ContentType, photo.OriginalFilename, userID)
-			if previewData == nil {
-				continue
-			}
-
-			hash := ""
-			if photo.FileHash != nil {
-				hash = *photo.FileHash
-			} else {
-				hash = fmt.Sprintf("%x", sha256.Sum256(origData))
-			}
-
-			_, putErr := h.ShadowFS.Put(ctx, shadowfs.PhotoDerivative(userID, photo.ID, hash, "preview", previewData), bytes.NewReader(previewData))
-			if putErr != nil {
-				slog.Warn("recompute previews: put preview failed", "photo_id", photo.ID, "err", putErr)
-				continue
-			}
-			fixed++
-		}
-		_ = h.DB.CompleteBackgroundJob(dbaccount.System(ctx, dbaccount.Jobs), jobID, false, "")
-		slog.Info("recompute previews done", "fixed", fixed, "total", len(photos))
-	})
-
-	httputil.WriteJSON(w, http.StatusAccepted, map[string]any{"job_id": jobID, "total": len(photos)})
+	h.recomputePhotoRenditions(w, r, importer.PhotoPreview, "photo_preview_recompute")
 }
 
-// RecomputePhotoThumbnails regenerates thumbnail images for all user photos via ShadowFS.
-// For each photo without a thumb in user_files, the original is downloaded, resized to 200px,
-// and stored as file_type='thumb' with parent_type='photo'.
+// RecomputePhotoThumbnails makes the thumbnails of all photos of the user anew.
 func (h *Handler) RecomputePhotoThumbnails(w http.ResponseWriter, r *http.Request) {
+	h.recomputePhotoRenditions(w, r, importer.PhotoThumb, "photo_thumb_recompute")
+}
+
+func (h *Handler) recomputePhotoRenditions(w http.ResponseWriter, r *http.Request, kind importer.PhotoRendition, jobType string) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
 		return
@@ -532,75 +449,36 @@ func (h *Handler) RecomputePhotoThumbnails(w http.ResponseWriter, r *http.Reques
 
 	photos, err := h.DB.ListAllUserPhotos(r.Context(), userID)
 	if err != nil {
-		slog.Error("recompute thumbs: list photos failed", "err", err)
+		slog.Error("recompute photo renditions: list photos failed", "kind", kind, "err", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list photos", r.URL.Path)
 		return
 	}
 
-	jobID, err := h.registerJob(r.Context(), userID, "photo_thumb_recompute", nil, nil, int64(len(photos)))
+	jobID, err := h.registerJob(r.Context(), userID, jobType, nil, nil, int64(len(photos)))
 	if err != nil {
-		slog.Error("recompute thumbs: create job failed", "err", err)
+		slog.Error("recompute photo renditions: create job failed", "kind", kind, "err", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create job", r.URL.Path)
 		return
 	}
 
-	h.goLocalJob(r.Context(), "photo-thumbs-recompute", jobID, "photo_thumb_recompute", userID, func(ctx context.Context) {
-		fixed := int64(0)
+	h.goLocalJob(r.Context(), jobType, jobID, jobType, userID, func(ctx context.Context) {
+		failed := 0
 		for i, photo := range photos {
 			if ctx.Err() != nil {
 				break
 			}
+			if err := h.ImportService.RefreshPhotoRendition(ctx, userID, photo.ID, kind); err != nil {
+				failed++
+				slog.Warn("recompute photo renditions: photo failed", "kind", kind, "photo_id", photo.ID, "err", err)
+			}
 			_ = h.DB.UpdateBackgroundJobProgress(dbaccount.System(ctx, dbaccount.Jobs), jobID, int64(i+1))
-
-			// Skip if thumb already exists in ShadowFS.
-			var exists bool
-			_ = h.DB.Pool.QueryRow(ctx,
-				`SELECT EXISTS(SELECT 1 FROM user_files
-				 WHERE user_id = $1 AND file_type = 'thumb'
-				   AND parent_type = 'photo' AND parent_id = $2
-				   AND status = 'active')`,
-				userID, photo.ID,
-			).Scan(&exists)
-			if exists {
-				continue
-			}
-
-			if photo.FileID == nil || *photo.FileID == "" {
-				continue
-			}
-
-			rc, getErr := h.ShadowFS.Get(ctx, userID, *photo.FileID)
-			if getErr != nil {
-				slog.Warn("recompute thumbs: get original failed", "photo_id", photo.ID, "err", getErr)
-				continue
-			}
-			origData, readErr := io.ReadAll(rc)
-			rc.Close()
-			if readErr != nil {
-				continue
-			}
-
-			thumbData := h.generateThumb(origData, photo.ContentType, photo.OriginalFilename)
-			if thumbData == nil {
-				continue
-			}
-
-			hash := ""
-			if photo.FileHash != nil {
-				hash = *photo.FileHash
-			} else {
-				hash = fmt.Sprintf("%x", sha256.Sum256(origData))
-			}
-
-			_, putErr := h.ShadowFS.Put(ctx, shadowfs.PhotoDerivative(userID, photo.ID, hash, "thumb", thumbData), bytes.NewReader(thumbData))
-			if putErr != nil {
-				slog.Warn("recompute thumbs: put thumb failed", "photo_id", photo.ID, "err", putErr)
-				continue
-			}
-			fixed++
 		}
-		_ = h.DB.CompleteBackgroundJob(dbaccount.System(ctx, dbaccount.Jobs), jobID, false, "")
-		slog.Info("recompute thumbs done", "fixed", fixed, "total", len(photos))
+		failure := ""
+		if failed > 0 {
+			failure = fmt.Sprintf("%d of %d photos failed", failed, len(photos))
+		}
+		_ = h.DB.CompleteBackgroundJob(dbaccount.System(ctx, dbaccount.Jobs), jobID, failed > 0, failure)
+		slog.Info("recompute photo renditions done", "kind", kind, "failed", failed, "total", len(photos))
 	})
 
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]any{"job_id": jobID, "total": len(photos)})
@@ -698,11 +576,12 @@ func (h *Handler) batchFetchThumbs(ctx context.Context, photoIDs []string, userI
 	}
 	thumbs := make(map[string]string, len(photoIDs))
 	rows, err := h.DB.Pool.Query(ctx,
-		`SELECT parent_id::text, id::text
+		`SELECT DISTINCT ON (parent_id) parent_id::text, id::text
 		 FROM user_files
 		 WHERE parent_type = 'photo' AND parent_id = ANY($1::uuid[])
 		   AND file_type = 'thumb' AND user_id = $2
-		   AND status = 'active'`,
+		   AND status = 'active'
+		 ORDER BY parent_id, created_at DESC`,
 		photoIDs, userID)
 	if err != nil {
 		slog.Warn("batchFetchThumbs: query failed", "error", err)
@@ -884,53 +763,4 @@ func storedObjectVersion(fileID string, upstream http.Header) string {
 func storedFileVersion(fileID string, state ...string) string {
 	sum := sha256.Sum256([]byte(fileID + "\x00" + strings.Join(state, "\x00")))
 	return `"` + hex.EncodeToString(sum[:16]) + `"`
-}
-
-// generateThumb creates a 200px thumbnail from image/video data.
-func (h *Handler) generateThumb(data []byte, ct, filename string) []byte {
-	ext := fileExtForContentType(ct, filename)
-	switch {
-	case strings.HasPrefix(ct, "video/"):
-		if td, err := imageutil.GenerateThumbnailFFmpeg(data, ext, 200, 0); err == nil {
-			return td
-		}
-	case isFFmpegStillImageContentType(ct):
-		if td, err := imageutil.GenerateThumbnailFFmpeg(data, ext, 200, 0); err == nil {
-			return td
-		}
-	default:
-		if td, err := imageutil.Resize(data, 200, 200, 80); err == nil {
-			return td
-		}
-	}
-	return nil
-}
-
-// generatePreview creates a preview image (default 2048px) from image/video data.
-func (h *Handler) generatePreview(data []byte, ct, filename, userID string) []byte {
-	ext := fileExtForContentType(ct, filename)
-	maxW, maxH := 2048, 2048
-
-	if strings.HasPrefix(ct, "video/") {
-		if pd, err := imageutil.GenerateThumbnailFFmpeg(data, ext, 2560, 0); err == nil {
-			return pd
-		}
-		return nil
-	}
-
-	if isFFmpegStillImageContentType(ct) {
-		pd, _ := imageutil.GenerateThumbnailFFmpeg(data, ext, maxW, 0)
-		return pd
-	}
-	pd, _ := imageutil.Resize(data, maxW, maxH, 85)
-	return pd
-}
-
-func isFFmpegStillImageContentType(ct string) bool {
-	switch ct {
-	case "image/heic", "image/heif", "image/jxl", "image/avif":
-		return true
-	default:
-		return false
-	}
 }

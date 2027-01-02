@@ -27,11 +27,14 @@ func (s *replacementCleanupStorage) Put(ctx context.Context, entry shadowfs.File
 func replacementCleanupRequest(t *testing.T) replaceActivityPhotoOriginalRequest {
 	t.Helper()
 	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 2100, 8)), nil); err != nil {
+	if err := jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 2600, 8)), nil); err != nil {
 		t.Fatal(err)
 	}
-	thumb, preview := buildActivityPhotoDerivatives(context.Background(), buf.Bytes(), "image/jpeg", ".jpg", nil, nil)
-	return replaceActivityPhotoOriginalRequest{userID: "user-a", photoID: "photo-a", fileHash: "hash-a", contentType: "image/jpeg", photoBytes: buf.Bytes(), thumbData: thumb, previewData: preview}
+	copies := renderPhotoCopies(context.Background(), buf.Bytes(), "image/jpeg", ".jpg", nil, nil)
+	if copies.thumb == nil || copies.preview == nil {
+		t.Fatal("the photo needs both copies")
+	}
+	return replaceActivityPhotoOriginalRequest{userID: "user-a", photoID: "photo-a", fileHash: "hash-a", contentType: "image/jpeg", photoBytes: buf.Bytes(), copies: copies}
 }
 
 func TestFinishReplacedPhotoStorageSharesCleanupDeadline(t *testing.T) {
@@ -104,7 +107,7 @@ func TestReplacementStoresPreparedDerivativesAfterSlowPreparation(t *testing.T) 
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
 		req := replacementCleanupRequest(t)
-		req.thumbData, req.previewData = []byte("prepared thumbnail"), []byte("prepared preview")
+		req.copies.thumb, req.copies.preview = []byte("prepared thumbnail"), []byte("prepared preview")
 		time.Sleep(90 * time.Second)
 		storageStarted := time.Now()
 		var stored [][]byte
@@ -118,7 +121,7 @@ func TestReplacementStoresPreparedDerivativesAfterSlowPreparation(t *testing.T) 
 		if err := svc.finishReplacedPhotoStorage(ctx, req, "", "new-a"); err != nil {
 			t.Fatal(err)
 		}
-		if len(stored) != 2 || !bytes.Equal(stored[0], req.thumbData) || !bytes.Equal(stored[1], req.previewData) {
+		if len(stored) != 2 || !bytes.Equal(stored[0], req.copies.thumb) || !bytes.Equal(stored[1], req.copies.preview) {
 			t.Fatalf("prepared derivatives not retained: %d writes", len(stored))
 		}
 	})
