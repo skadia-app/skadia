@@ -305,7 +305,7 @@ func (db *DB) CleanupStaleProcessing(ctx context.Context, olderThan time.Duratio
 
 func privateHistory(platform string) bool {
 	switch platform {
-	case "garmin", "strava", "upload", "hotfolder", "url":
+	case "garmin", "strava", "upload", "hotfolder", "url", "agent":
 		return true
 	}
 	return false

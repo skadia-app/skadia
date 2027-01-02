@@ -33,6 +33,7 @@ var GDPRRegistry = map[string]TableCategory{
 	"activity_developer_apps":      Export,
 	"agent_accesses":               Export, // names and rights of the agent accesses, never their keys
 	"agent_operations":             Export, // change history without pending requests
+	"agent_import_origins":         Export, // what agents imported from other services
 	"automation_rules":             Export,
 	"best_effort_exclusions":       Export,
 	"best_efforts":                 Export, // ableitbar aber günstig; teuer zu recomputen
@@ -206,6 +207,7 @@ var GDPRRegistry = map[string]TableCategory{
 	"import_ignored_photos":                System, // fingerprints of photos the import queue leaves out
 	"deleted_recordings":                   System, // file, service IDs and times of deleted recordings, and the Komoot IDs of deleted routes, for imports
 	"komoot_credentials":                   System,
+	"agent_files":                          System, // files of agents that wait for their import, for a day unless it is unfinished
 	"garmin_connections":                   System,
 	"garmin_entries":                       System, // which activity belongs to which Garmin entry, for imports
 	"garmin_health":                        System, // how far the health values of a Garmin account were read
@@ -306,6 +308,7 @@ var ExportedTables = []string{
 	"chat_messages",
 	"agent_accesses",
 	"agent_operations",
+	"agent_import_origins",
 	"chat_write_trust",
 	"route_photos",
 	"gear_documents",

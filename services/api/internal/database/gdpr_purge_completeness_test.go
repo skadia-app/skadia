@@ -34,6 +34,8 @@ var purgeSeedValues = map[string]map[string]string{
 	"activity_fusion_memberships":          {"source_id": "{second activities}"},
 	"activity_value_transitions":           {"metric": "'elevation'", "target_source": "'dem'", "split_at": "now()"},
 	"agent_accesses":                       {"kind": "'external'", "name": "'Agent'", "read_scopes": "'[]'"},
+	"agent_files":                          {"content_hash": "repeat('d', 64)", "format": "'gpx'"},
+	"agent_import_origins":                 {"kind": "'recording'", "file_hash": "repeat('d', 64)"},
 	"agent_route_references":               {"expires_at": "timestamptz '2026-05-01 08:30Z'"},
 	"api_idempotency_keys":                 {"request_hash": "repeat('b', 64)"},
 	"best_effort_exclusions":               {"category": "'dist_5km'"}, // The default __all__ moves to the activity on insert.
