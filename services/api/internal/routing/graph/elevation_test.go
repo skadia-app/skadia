@@ -46,6 +46,8 @@ func TestLevelStructureNodes(t *testing.T) {
 	oneway := RawTags{Highway: "residential", Bridge: true, Oneway: true}
 	tunnel := RawTags{Highway: "residential", Tunnel: true}
 	steps := RawTags{Highway: "steps"}
+	ferry := RawTags{Highway: "ferry"}
+	onewayFerry := RawTags{Highway: "ferry", Oneway: true}
 	const none = dem.NoData
 	for _, tc := range []struct {
 		name    string
@@ -175,6 +177,55 @@ func TestLevelStructureNodes(t *testing.T) {
 			ways:    map[[2]int]RawTags{{0, 1}: road, {1, 2}: tunnel, {2, 3}: tunnel},
 			loadedM: 250,
 			want:    []int32{5000, 0, 9000, 9500},
+		},
+		{
+			name: "a pier without a measurement follows the other shore",
+			at:   []float64{0, 100, 1100, 1200},
+			ele:  []int32{4000, 4010, none, 4030},
+			ways: map[[2]int]RawTags{{0, 1}: road, {1, 2}: ferry, {2, 3}: road},
+			want: []int32{4000, 4010, 4010, 4030},
+		},
+		{
+			name: "a pier at sea level is a measured one",
+			at:   []float64{0, 100, 1100, 1200},
+			ele:  []int32{20, 0, none, 30},
+			ways: map[[2]int]RawTags{{0, 1}: road, {1, 2}: ferry, {2, 3}: road},
+			want: []int32{20, 0, 0, 30},
+		},
+		{
+			name: "measured piers and stops keep their heights, in both directions or one",
+			at:   []float64{0, 100, 1100, 2100, 2200},
+			ele:  []int32{4000, 4010, 4050, 4030, 4040},
+			ways: map[[2]int]RawTags{{0, 1}: road, {1, 2}: ferry, {2, 3}: onewayFerry, {3, 4}: road},
+			want: []int32{4000, 4010, 4050, 4030, 4040},
+		},
+		{
+			name: "a junction of ferries without a measurement is on the line",
+			at:   []float64{0, 100, 1100, 2100, 2200},
+			ele:  []int32{4000, 4010, none, 4030, 4040},
+			ways: map[[2]int]RawTags{{0, 1}: road, {1, 2}: ferry, {2, 3}: ferry, {3, 4}: road},
+			want: []int32{4000, 4010, 4020, 4030, 4040},
+		},
+		{
+			name: "a pier in a gap of the elevation data does not lift the ways there",
+			at:   []float64{0, 100, 1100, 1200},
+			ele:  []int32{4000, 4010, none, none},
+			ways: map[[2]int]RawTags{{0, 1}: road, {1, 2}: ferry, {2, 3}: road},
+			want: []int32{4000, 4010, 0, 0},
+		},
+		{
+			name: "a ferry without a measured pier counts as sea level",
+			at:   []float64{0, 100, 1100, 1200},
+			ele:  []int32{none, none, none, none},
+			ways: map[[2]int]RawTags{{0, 1}: road, {1, 2}: ferry, {2, 3}: road},
+			want: []int32{0, 0, 0, 0},
+		},
+		{
+			name: "a bridge to a measured pier ends there",
+			at:   []float64{0, 100, 200, 300, 1300, 1400},
+			ele:  []int32{4100, 4100, 3900, 4000, 4000, 4100},
+			ways: map[[2]int]RawTags{{0, 1}: road, {1, 2}: bridge, {2, 3}: bridge, {3, 4}: ferry, {4, 5}: road},
+			want: []int32{4100, 4100, 4050, 4000, 4000, 4100},
 		},
 	} {
 		structureTestGraph(tc.ele, tc.at, tc.ways, tc.loadedM)

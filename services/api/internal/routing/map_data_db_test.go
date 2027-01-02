@@ -274,6 +274,54 @@ func TestBuildLevelsBridgesWithoutMeasurements(t *testing.T) {
 	}
 }
 
+// A ferry passes an island between two piers. The elevation model may lack a pier.
+func TestBuildLevelsFerries(t *testing.T) {
+	const before, crossing, after = -7000131, -7000132, -7000133
+	line := func(id int64, highway string, line ...mapPlace) mapWay {
+		return mapWay{id: id, columns: map[string]any{"highway": highway}, line: line}
+	}
+	ways := []mapWay{
+		line(before, "cycleway", mapPlace{-200, 0}, mapPlace{-100, 0}, mapPlace{0, 0}),
+		line(crossing, "ferry", mapPlace{0, 0}, mapPlace{100, 0}, mapPlace{200, 0}, mapPlace{300, 0}),
+		line(after, "cycleway", mapPlace{300, 0}, mapPlace{400, 0}, mapPlace{500, 0}),
+	}
+	none := math.NaN()
+	for _, tc := range []struct {
+		name string
+		// from -200 m to 500 m, every 100 m
+		ground                  [8]float64
+		before, crossing, after []float64
+	}{
+		{
+			"both piers are measured",
+			[8]float64{400, 400, 400, 460, 450, 403, 405, 405},
+			[]float64{400, 400, 400}, []float64{400, 401, 402, 403}, []float64{403, 405, 405},
+		},
+		{
+			"a pier is missing",
+			[8]float64{400, 400, 400, 460, 450, none, 405, 405},
+			[]float64{400, 400, 400}, []float64{400, 400, 400, 400}, []float64{400, 405, 405},
+		},
+		{
+			"a pier at sea level is not missing",
+			[8]float64{2, 2, 0, 60, 50, none, 5, 5},
+			[]float64{2, 2, 0}, []float64{0, 0, 0, 0}, []float64{0, 5, 5},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := buildTestMap(t, func(p mapPlace) float64 {
+				return tc.ground[int(math.Round((p.east+200)/100))]
+			}, ways...)
+			for id, want := range map[int64][]float64{before: tc.before, crossing: tc.crossing, after: tc.after} {
+				got := m.profileOf(t, id)
+				if !slices.EqualFunc(got, want, func(a, b float64) bool { return math.Abs(a-b) < 0.2 }) {
+					t.Errorf("way %d: heights %v, want %v", id, got, want)
+				}
+			}
+		})
+	}
+}
+
 // usedWays returns the ways of a route by their id.
 func (m testMap) usedWays(r *RouteResult) map[int64]bool {
 	used := map[int64]bool{}

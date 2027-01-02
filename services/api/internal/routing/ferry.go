@@ -94,8 +94,8 @@ func (ecf EdgeCostFactors) isPlace() bool {
 
 // edgeElevProfile returns the elevations along an edge in decimeters and the
 // distances between them in centimeters. On a ferry they lead evenly from one pier
-// to the other: the terrain model knows the shore, islands and bridges, not the
-// ship, and the stored distances end at 655 m.
+// to the other: the stored distances end at 655 m, and in tiles built before
+// graph.Build leveled ferries, the elevations are those of islands and bridges.
 func edgeElevProfile(g *graph.Graph, edge uint32) ([]int32, []uint16) {
 	start, end := g.EdgeElevOff[edge], g.EdgeElevOff[edge+1]
 	elevs := g.EdgeElevProf[start:end]
