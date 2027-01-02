@@ -45,8 +45,9 @@ export function TrainingWeek({
           <div className="mt-1">
             <MeasureSwitch label={title} measures={measures} chosen={measure} onChoose={onMeasure} sums={sums} />
           </div>
-          {most > 0 ? (
-            <ol className="mt-3 flex min-h-[132px] flex-1 text-center text-xs/4 text-neutral-600 dark:text-neutral-400">
+          {/* As high without a value as with bars, so that nothing moves when the measure is switched. */}
+          <div className="relative mt-3 flex min-h-[132px] flex-1">
+            <ol className="flex min-w-0 flex-1 text-center text-xs/4 text-neutral-600 dark:text-neutral-400">
               {days.map(({ date }, i) => {
                 const today = i === days.length - 1
                 return (
@@ -73,11 +74,12 @@ export function TrainingWeek({
                 )
               })}
             </ol>
-          ) : (
-            <p className="mt-3 text-[15px] text-neutral-600 dark:text-neutral-400">
-              {t(`dashboardPage.noMeasure.${measure}`)}
-            </p>
-          )}
+            {most === 0 && (
+              <p className="absolute inset-x-0 top-0 bottom-6 flex items-center justify-center text-center text-[15px] text-neutral-600 dark:text-neutral-400">
+                {t(`dashboardPage.noMeasure.${measure}`)}
+              </p>
+            )}
+          </div>
         </>
       )}
     </Section>

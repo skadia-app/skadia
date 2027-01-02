@@ -545,7 +545,10 @@ describe('readiness', () => {
         picture: true,
         readiness: false,
         hrv: false,
-        open: false,
+        tasks: 0,
+        weight: false,
+        training: true,
+        flat: false,
       }),
     )
     expect(screen.queryByRole('region', { name: 'Bereitschaft' })).not.toBeInTheDocument()
@@ -693,15 +696,18 @@ describe('training', () => {
     vi.mocked(fetchRecentTraining).mockResolvedValue({ ...noTraining, total: sums(1, 1800) })
     localStorage.setItem('skadia-dashboard-measure', 'ascent')
     renderPage()
-    expect(await within(await section('Training in 7 Tagen')).findByText(/Kein Aufstieg/)).toBeInTheDocument()
+    const shown = within(await section('Training in 7 Tagen'))
+    expect(await shown.findByText(/Kein Aufstieg/)).toBeInTheDocument()
+    // The days stay, so that the section keeps its height.
+    expect(shown.getAllByRole('listitem')).toHaveLength(7)
   })
 
-  it('has one sentence without any training', async () => {
+  it('is one sentence above the further activities without any training', async () => {
     vi.mocked(fetchRecentTraining).mockResolvedValue(noTraining)
     renderPage()
-    const shown = await section('Training in 7 Tagen')
-    expect(within(shown).getByText('Kein Training in diesen Tagen.')).toBeInTheDocument()
-    expect(within(shown).queryByRole('button')).not.toBeInTheDocument()
+    expect(await screen.findByText('Kein Training in den letzten 7 Tagen.')).toBeInTheDocument()
+    expect(await section('Zuletzt')).toHaveTextContent('Kein Training in den letzten 7 Tagen.')
+    expect(screen.queryByRole('region', { name: 'Training in 7 Tagen' })).not.toBeInTheDocument()
   })
 
   it('has no switch if there is only time, and keeps the choice', async () => {
@@ -1066,8 +1072,50 @@ describe('arrangement', () => {
     await section('Zuletzt')
     const names = order()
     expect(names.indexOf('Training in 7 Tagen')).toBeLessThan(names.indexOf('Zuletzt'))
+    expect(screen.getByRole('region', { name: 'Zuletzt' })).toHaveClass('xl:col-span-3')
+    expect(screen.getByRole('region', { name: 'Training in 7 Tagen' }).parentElement).not.toHaveClass('xl:row-span-2')
+  })
+
+  const alone = (name: string) => screen.getByRole('region', { name }).parentElement
+
+  it('goes on at the side with HRV alone, and gives the list both columns without training', async () => {
+    columns(true)
+    vi.mocked(fetchHRVToday).mockResolvedValue({ mean_ms: 61, baseline_ms: 57 } as HRVToday)
+    vi.mocked(fetchWeightAnalysis).mockResolvedValue({ points: [{ date: '2026-06-14', weight_kg: 70 }] } as never)
+    vi.mocked(fetchImportQueueCount).mockResolvedValue(2)
+    vi.mocked(fetchRecentTraining).mockResolvedValue(noTraining)
+    vi.mocked(fetchMaintenanceAlerts).mockResolvedValue(
+      [1, 2, 3, 4, 5].map(i => ({
+        interval_id: `i${i}`,
+        gear_id: 'g',
+        gear_name: 'Testrad',
+        interval_name: 'Prüfen',
+        interval_type: 'distance_m',
+        is_overdue: true,
+        current_value: 2,
+        threshold_value: 1,
+      })) as never,
+    )
+    renderPage()
+    for (const name of ['HRV', 'Offen', 'Zuletzt']) await section(name)
+    await waitFor(() => expect(alone('HRV')).toHaveClass('xl:row-span-2'))
+    expect(order().slice(0, 5)).toEqual(['Testrunde', 'HRV', 'Gewicht', 'Offen', 'Zuletzt'])
+    expect(alone('Offen')).toBe(alone('HRV'))
+    expect(screen.getByRole('region', { name: 'HRV' })).not.toHaveClass('xl:flex-1')
     expect(screen.getByRole('region', { name: 'Zuletzt' })).toHaveClass('xl:col-span-2')
-    expect(screen.getByRole('region', { name: 'Training in 7 Tagen' }).parentElement).toHaveClass('xl:row-span-2')
+    // The side is not high enough for a high picture.
+    expect(alone('Zuletzt')?.className).toContain('460px')
+  })
+
+  it('places a side with little in it below the picture', async () => {
+    columns(true)
+    vi.mocked(fetchHRVToday).mockResolvedValue({ mean_ms: 61, baseline_ms: 57 } as HRVToday)
+    vi.mocked(fetchRecentTraining).mockResolvedValue(noTraining)
+    renderPage()
+    await section('HRV')
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Letzte Tour' })).toHaveClass('xl:col-span-3'))
+    expect(screen.getByRole('region', { name: 'Zuletzt' })).toHaveClass('xl:col-span-2')
+    expect(alone('HRV')).not.toHaveClass('xl:row-span-2')
   })
 
   it('has the same order on the page as on the screen below three columns', async () => {

@@ -5889,7 +5889,7 @@
     },
     "measureSwitch": "{{section}}: gezeigter Wert",
     "withoutLiftsLabel": "{{label}} ohne Lift",
-    "noTraining": "Kein Training in diesen Tagen.",
+    "noTraining": "Kein Training in den letzten 7 Tagen.",
     "noMeasure": {
       "time": "Keine Dauer in diesen Tagen.",
       "distance": "Keine Strecke in diesen Tagen.",

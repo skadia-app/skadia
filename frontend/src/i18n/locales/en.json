@@ -5889,7 +5889,7 @@
     },
     "measureSwitch": "{{section}}: value shown",
     "withoutLiftsLabel": "{{label}} without lifts",
-    "noTraining": "No training in these days.",
+    "noTraining": "No training in the last 7 days.",
     "noMeasure": {
       "time": "No time in these days.",
       "distance": "No distance in these days.",

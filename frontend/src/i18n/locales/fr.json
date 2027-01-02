@@ -5889,7 +5889,7 @@
     },
     "measureSwitch": "{{section}} : valeur affichée",
     "withoutLiftsLabel": "{{label}} hors remontées mécaniques",
-    "noTraining": "Aucun entraînement ces jours-ci.",
+    "noTraining": "Aucun entraînement ces 7 derniers jours.",
     "noMeasure": {
       "time": "Aucune durée ces jours-ci.",
       "distance": "Aucune distance ces jours-ci.",
