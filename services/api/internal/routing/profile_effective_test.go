@@ -170,7 +170,7 @@ func TestProfileSettingEffects(t *testing.T) {
 	for _, name := range ValidProfileNames {
 		for _, key := range ProfileConfigOverrideParamKeys() {
 			// Imported settings and unavailable controls aren't offered by the editor.
-			if key == "allow_ferries" || key == "path_preference" || (name != "hiking" && (key == "max_via_ferrata" || key == "allow_unscaled_via_ferrata")) {
+			if key == "allow_ferries" || (key == "path_preference" && name != "mtb") || (name != "hiking" && (key == "max_via_ferrata" || key == "allow_unscaled_via_ferrata")) {
 				continue
 			}
 			if name == "road" && (key == "path_cost" || key == "footway_cost" || key == "bridleway_cost") {
@@ -281,6 +281,9 @@ func profileProbe(t *testing.T, key string, cfg *CostConfig) float32 {
 	case "surface_tendency", "wet_weather":
 		tags.Highway = "track"
 		tags.Surface = "mud"
+	case "path_preference":
+		// Competing ways get dearer as trail preference increases.
+		tags.Highway = "track"
 	case "cycleroute_boost":
 		enrich.IsCycleroute = true
 	case "hikeroute_boost":

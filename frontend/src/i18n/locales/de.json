@@ -3317,7 +3317,7 @@
         },
         "max_sac_scale": {
           "label": "Max. SAC-Skala",
-          "hint": "0 lässt nur Wege ohne SAC-Angabe zu. 1 bis 6 entsprechen T1 bis T6. ∞ hebt die Grenze auf."
+          "hint": "0 lässt nur Wege ohne SAC-Angabe zu. 1 bis 6 entsprechen T1 bis T6. ∞ hebt die Grenze auf. Beim Radfahren gilt die T-Grenze nur für Wege ohne S-Stufe und nie für Forstwege."
         },
         "sac_preferred": {
           "label": "Bevorzugte SAC-Stufe",
@@ -3325,7 +3325,7 @@
         },
         "max_mtb_scale": {
           "label": "Max. MTB-Skala",
-          "hint": "0 bis 5 entsprechen S0 bis S5. ∞ hebt die Grenze auf."
+          "hint": "0 bis 5 entsprechen S0 bis S5. ∞ hebt die Grenze auf. Die S-Grenze gilt auch auf Forstwegen. Gravel erlaubt standardmäßig S1 mit Aufpreis, Trekking nur S0."
         },
         "max_via_ferrata": {
           "label": "Max. Klettersteig",
@@ -3371,8 +3371,8 @@
           "hint": "0 schaltet die Vorliebe aus. Bei 1 ist sie am stärksten."
         },
         "path_preference": {
-          "label": "Pfad-Präferenz",
-          "hint": "Multiplikator für Pfade vs. Straßen (<1 = Pfade bevorzugt)"
+          "label": "Trailvorliebe",
+          "hint": "Auf ebenen Strecken und bergab bevorzugt das MTB Trails mit passender S-Stufe. Je höher der Wert, desto mehr kosten andere Wege. Bergauf klingt die Vorliebe ab. 0 schaltet sie aus."
         },
         "wet_weather": {
           "label": "Nasses Wetter",

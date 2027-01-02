@@ -3317,7 +3317,7 @@
         },
         "max_sac_scale": {
           "label": "Échelle SAC max.",
-          "hint": "0 autorise uniquement les chemins sans cotation SAC. De 1 à 6, la limite va de T1 à T6. ∞ supprime la limite."
+          "hint": "0 autorise uniquement les chemins sans cotation SAC. De 1 à 6, la limite va de T1 à T6. ∞ supprime la limite. À vélo, la limite T concerne uniquement les voies sans cotation S et ne s’applique jamais aux pistes forestières."
         },
         "sac_preferred": {
           "label": "Niveau SAC préféré",
@@ -3325,7 +3325,7 @@
         },
         "max_mtb_scale": {
           "label": "Échelle MTB max.",
-          "hint": "De 0 à 5, la limite va de S0 à S5. ∞ supprime la limite."
+          "hint": "De 0 à 5, la limite va de S0 à S5. ∞ supprime la limite. La limite S vaut aussi sur les pistes forestières. Par défaut, le gravel accepte S1 avec une pénalité et le vélo de randonnée se limite à S0."
         },
         "max_via_ferrata": {
           "label": "Via ferrata max.",
@@ -3371,8 +3371,8 @@
           "hint": "0 désactive la préférence. À 1, elle est maximale."
         },
         "path_preference": {
-          "label": "Préférence sentiers",
-          "hint": "Multiplicateur pour sentiers vs routes (<1 = sentiers favorisés)"
+          "label": "Préférence pour les sentiers",
+          "hint": "Sur le plat et en descente, le profil MTB privilégie les sentiers de niveau S adapté. Plus la valeur est élevée, plus les autres voies coûtent cher. La préférence diminue en montée. 0 la désactive."
         },
         "wet_weather": {
           "label": "Météo humide",

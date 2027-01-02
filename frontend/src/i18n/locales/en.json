@@ -3317,7 +3317,7 @@
         },
         "max_sac_scale": {
           "label": "Max. SAC scale",
-          "hint": "0 allows only ways without a SAC rating. 1 to 6 mean T1 to T6. ∞ removes the limit."
+          "hint": "0 allows only ways without a SAC rating. 1 to 6 mean T1 to T6. ∞ removes the limit. For bikes, the T limit applies only to ways without an S grade and never to forest roads."
         },
         "sac_preferred": {
           "label": "Preferred SAC level",
@@ -3325,7 +3325,7 @@
         },
         "max_mtb_scale": {
           "label": "Max. MTB scale",
-          "hint": "0 to 5 mean S0 to S5. ∞ removes the limit."
+          "hint": "0 to 5 mean S0 to S5. ∞ removes the limit. The S limit also applies to forest roads. By default, gravel allows S1 at extra cost and trekking allows only S0."
         },
         "max_via_ferrata": {
           "label": "Max. Via Ferrata",
@@ -3371,8 +3371,8 @@
           "hint": "0 turns the preference off. 1 gives it the most weight."
         },
         "path_preference": {
-          "label": "Path preference",
-          "hint": "Multiplier for paths vs. roads (<1 = paths preferred)"
+          "label": "Trail preference",
+          "hint": "On level ground and descents, the MTB profile favors trails with a suitable S grade. Higher values make other ways more costly. The preference fades uphill. Set it to 0 to turn it off."
         },
         "wet_weather": {
           "label": "Wet weather",

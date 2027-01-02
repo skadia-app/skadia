@@ -115,14 +115,15 @@ describe('RouteSuggestionDialog modifier controls', () => {
       ...base,
       base_profile: 'gravel',
       predicates: [{ sport: 'cycling', sub_type: 'gravel_cycling' }],
-      config: { max_mtb_scale: -1, max_sac_scale: 1 },
+      config: { max_mtb_scale: 1, max_sac_scale: 1 },
     }
     vi.mocked(fetchAllProfiles).mockResolvedValueOnce({
       profiles: [gravel, { ...gravel, id: 'legacy', source: 'user', config: { max_mtb_scale: 0 } }],
     })
     renderDialog({ profile: 'gravel' })
     const profile = await screen.findByLabelText('Routing-Profil')
-    expect(screen.queryByLabelText(/MTB-Skala/)).not.toBeInTheDocument()
+    expect(await screen.findByLabelText(/MTB-Skala/)).toHaveValue('1')
+    expect(screen.getByLabelText(/SAC-Skala/)).toHaveValue('1')
     fireEvent.change(profile, { target: { value: 'legacy' } })
     const mtb = screen.getByLabelText(/MTB-Skala/)
     const sac = screen.getByLabelText(/SAC-Skala/)
@@ -138,7 +139,7 @@ describe('RouteSuggestionDialog modifier controls', () => {
     )
   })
 
-  it('uses the new profile limits after leaving a planner snapshot', async () => {
+  it('hides an explicitly unlimited Gravel grade after leaving a planner snapshot', async () => {
     const base = (await fetchAllProfiles()).profiles[0]
     vi.mocked(fetchAllProfiles).mockResolvedValueOnce({
       profiles: [{ ...base, base_profile: 'gravel', config: { max_mtb_scale: -1, max_sac_scale: 1 } }],

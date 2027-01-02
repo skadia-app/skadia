@@ -414,7 +414,8 @@ function Section({ title, children, onReset, defaultOpen = false }: SectionProps
 function sectionFields(section: FieldSection, profile: string) {
   return FIELD_METADATA.filter(field => {
     if (field.section !== section) return false
-    if (field.key === 'path_preference' || field.key === 'allow_ferries') return false
+    if (field.key === 'allow_ferries') return false
+    if (field.key === 'path_preference') return profile === 'mtb'
     return field.key !== 'max_via_ferrata' || profile === 'hiking'
   })
 }
