@@ -60,6 +60,12 @@ export async function imageOf(
   return answer
 }
 
+export async function json<T>(address: string): Promise<T> {
+  const response = await load(address)
+  if (!response.ok) throw new Error(`${address}: HTTP ${response.status}`)
+  return (await response.json()) as T
+}
+
 /** Only letters and digits, so that a new layout of a page does not count as a new text. */
 export const wording = (text: string) => text.normalize('NFC').replace(/[^\p{L}\p{N}]/gu, '')
 

@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/paulmach/orb"
 	"github.com/paulmach/orb/maptile"
 
 	"github.com/skadia-app/skadia/services/api/internal/timezone"
@@ -32,7 +33,8 @@ var ErrNotFound = errors.New("no such notice")
 
 // Reader answers what the map shows of the stored notices. It follows the
 // licenses of this version of Skadia: a notice under one that was struck off
-// is gone at once, also before the next load.
+// is gone at once, also before the next load. The sources belong to one layer
+// of the map, and Tile, Status and Detail are for closures and hints.
 type Reader struct {
 	DB      *pgxpool.Pool
 	Sources []Source
@@ -79,14 +81,19 @@ func tileState(revisions string) string {
 	return hex.EncodeToString(sum[:12])
 }
 
+// tileBound is the extent of a tile with a margin of 64 of 4096 units, as its
+// shapes have. Degrees beyond 180 are fine here, a transformed envelope would
+// jump to the other side of the world.
+func tileBound(z, x, y uint32) orb.Bound {
+	return maptile.New(x, y, maptile.Zoom(z)).Bound(1.0 / 64)
+}
+
 // Tile returns a vector tile and the state it belongs to. Both come from the
 // same snapshot. The tile does not depend on the time: when a notice starts
 // and ends is part of it, and the browser decides what to show.
 func (r Reader) Tile(ctx context.Context, z, x, y uint32) (data []byte, state string, err error) {
 	var stored string
-	// The same margin as below. Degrees beyond 180 are fine here, a
-	// transformed envelope would jump to the other side of the world.
-	near := maptile.New(x, y, maptile.Zoom(z)).Bound(1.0 / 64)
+	near := tileBound(z, x, y)
 	err = r.DB.QueryRow(ctx, `
 		WITH allowed AS (`+allowed+`),
 		tile AS (SELECT ST_TileEnvelope($4, $5, $6) AS envelope),

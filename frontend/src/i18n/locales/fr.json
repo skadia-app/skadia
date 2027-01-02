@@ -1100,6 +1100,7 @@
       },
       "system": {
         "trailClosures": "Fermetures de chemins",
+        "avalancheReports": "Danger d'avalanches",
         "summits": "Sommets et cols",
         "waters": "Eaux",
         "forests": "Forêts",
@@ -1419,6 +1420,88 @@
         "motor_vehicles": "Véhicules à moteur",
         "other": "Autres activités"
       }
+    },
+    "avalanche": {
+      "card": "Bulletin d'avalanches",
+      "areas": {
+        "AT-07": "Tyrol",
+        "IT-32-BZ": "Haut-Adige",
+        "IT-32-TN": "Trentin",
+        "AT-02": "Carinthie",
+        "DE-BY": "Bavière",
+        "CH": "Suisse"
+      },
+      "levels": {
+        "1": "faible",
+        "2": "limité",
+        "3": "marqué",
+        "4": "fort",
+        "5": "très fort"
+      },
+      "level": "Danger d'avalanches : {{name}}",
+      "lastLevel": "Dernier degré {{level}}, {{name}}",
+      "noLevel": {
+        "no_report": "Il n'y a pas de bulletin pour cette région.",
+        "not_rated": "Le service d'avertissement n'indique pas de degré de danger.",
+        "no_snow": "Pas de neige, donc pas de degré de danger.",
+        "unreadable": "Skadia ne peut pas lire le degré de danger. Consulte le bulletin officiel.",
+        "old_regions": "Skadia ne connaît pas les limites actuelles des régions. Consulte le bulletin officiel ; une mise à jour de Skadia aide."
+      },
+      "above": "au-dessus de {{height}}",
+      "below": "au-dessous de {{height}}",
+      "between": "de {{from}} à {{to}}",
+      "aboveTreeline": "au-dessus de la limite de la forêt",
+      "belowTreeline": "au-dessous de la limite de la forêt",
+      "unclear": "altitude ou moment de la journée illisible",
+      "times": {
+        "earlier": "d'abord",
+        "later": "plus tard dans la journée"
+      },
+      "aspects": {
+        "N": "N",
+        "NE": "NE",
+        "E": "E",
+        "SE": "SE",
+        "S": "S",
+        "SW": "SO",
+        "W": "O",
+        "NW": "NO"
+      },
+      "problemsTitle": "Problèmes",
+      "problems": {
+        "new_snow": "Neige fraîche",
+        "wind_slab": "Neige soufflée",
+        "persistent_weak_layers": "Couches fragiles persistantes",
+        "wet_snow": "Neige mouillée",
+        "gliding_snow": "Neige glissante",
+        "cornices": "Corniches",
+        "no_distinct_avalanche_problem": "Pas de problème avalancheux particulier",
+        "favourable_situation": "Situation favorable",
+        "other": "Autre problème"
+      },
+      "over": "Ce bulletin n'est plus valable : {{date}}. Skadia n'en a pas encore de plus récent. Consulte le bulletin officiel.",
+      "overWithoutReport": "Jusqu'au {{date}}, le service n'avait pas de bulletin pour cette région. Skadia n'a pas encore d'édition plus récente. Consulte le bulletin officiel.",
+      "valid": "Valable",
+      "published": "Publié",
+      "ratings": "Degrés",
+      "openReport": "Bulletin officiel actuel",
+      "shortened": "Abrégé et mis en forme par Skadia. Le bulletin officiel fait foi.",
+      "asOf": "Dernière récupération : {{date}}",
+      "stale": "Une mise à jour manque peut-être, dernière récupération : {{date}}",
+      "gone": "Il n'y a plus de bulletin enregistré pour cette région.",
+      "loadFailed": "Impossible de charger le bulletin d'avalanches.",
+      "neverLoaded": "{{names}} : aucun bulletin récupéré pour le moment",
+      "noReport": "{{name}} : pas de bulletin dans Skadia actuellement",
+      "lastReport": "{{name}} : pas de bulletin valable dans Skadia actuellement, le dernier l'était jusqu'au {{date}}",
+      "unknownRegions_one": "{{name}} : {{count}} région manque, car Skadia ne connaît pas ses limites",
+      "unknownRegions_other": "{{name}} : {{count}} régions manquent, car Skadia ne connaît pas leurs limites",
+      "gap": "Degré manquant : bulletin échu ou illisible",
+      "noLevelArea": "Le service n'indique pas de degré",
+      "highest": "Degré le plus élevé indiqué dans le bulletin. Une hausse au cours de la journée peut n'être mentionnée que dans le texte.",
+      "click": "Clique sur une région pour voir son bulletin.",
+      "noGuarantee": "L'absence de couleur ne signifie pas l'absence de danger. Des avalanches sont possibles aussi au degré 1.",
+      "covered": "Bulletins pour : {{names}}.",
+      "feedback": "Signaler une observation : {{name}}"
     }
   },
   "account": {
@@ -1943,6 +2026,7 @@
       "activityDerivedRefresh": "Mettre à jour les données d'équipement et de remontées",
       "geodataOfflineMap": "Carte hors ligne",
       "trailClosures": "Fermetures de chemins",
+      "avalancheReports": "Bulletins d'avalanches",
       "valueCheck": "Vérification des valeurs",
       "streamRecompute": "Recalcul des données de parcours",
       "activitySportChanges": "Mettre à jour les valeurs après un changement de sport",
@@ -15681,6 +15765,7 @@
       "insufficient_disk": "Espace disque insuffisant",
       "owner_not_permitted": "Désactivée, car le propriétaire n'est plus autorisé à exécuter cette tâche",
       "geo_notices_left_out": "Non repris : avis dont la licence n'est pas vérifiée ({{unlicensed}}), entrées inutilisables ({{skipped}}).",
+      "geo_notices_gaps": "Incomplet : régions aux limites inconnues ({{regions}}), bulletins sans degré de danger lisible ({{reports}}).",
       "failedWithoutReason": "L’exécution a échoué. Le message technique figure ci-dessous."
     },
     "catalog": {
@@ -15794,6 +15879,22 @@
       "geo_notices_digitize_the_planet": {
         "label": "Récupérer les fermetures de chemins",
         "description": "Charge toutes les heures les chemins et rochers d'escalade fermés depuis Digitize the Planet. Sans changement, quelques requêtes suffisent ; une fois par jour et au lancement manuel, tout est chargé. Si tu désactives la tâche, le dernier état reste visible et est considéré comme obsolète après 26 heures."
+      },
+      "geo_notices_avalanche_euregio": {
+        "label": "Récupérer les bulletins d'avalanches du Tyrol, du Haut-Adige et du Trentin",
+        "description": "Demande toutes les 15 minutes s'il y a de nouveaux bulletins d'avalanches pour le Tyrol, le Haut-Adige et le Trentin et ne les charge que si quelque chose a changé. Les services publient le plus souvent à 17 heures. Il n'y a pas de bulletin en été, ce n'est pas une erreur. Si tu désactives la tâche, les degrés de danger disparaissent de la carte dès que leur bulletin prend fin."
+      },
+      "geo_notices_avalanche_carinthia": {
+        "label": "Récupérer les bulletins d'avalanches de Carinthie",
+        "description": "Demande toutes les 15 minutes s'il y a de nouveaux bulletins d'avalanches pour la Carinthie et ne les charge que si quelque chose a changé. Les services publient le plus souvent à 17 heures. Il n'y a pas de bulletin en été, ce n'est pas une erreur. Si tu désactives la tâche, les degrés de danger disparaissent de la carte dès que leur bulletin prend fin."
+      },
+      "geo_notices_avalanche_bavaria": {
+        "label": "Récupérer les bulletins d'avalanches de Bavière",
+        "description": "Demande toutes les 15 minutes s'il y a de nouveaux bulletins d'avalanches pour la Bavière et ne les charge que si quelque chose a changé. Les services publient le plus souvent à 17 heures. Il n'y a pas de bulletin en été, ce n'est pas une erreur. Si tu désactives la tâche, les degrés de danger disparaissent de la carte dès que leur bulletin prend fin."
+      },
+      "geo_notices_avalanche_switzerland": {
+        "label": "Récupérer les bulletins d'avalanches de Suisse",
+        "description": "Demande toutes les 15 minutes s'il y a de nouveaux bulletins d'avalanches pour la Suisse et ne les charge que si quelque chose a changé. Les services publient le plus souvent à 17 heures. Il n'y a pas de bulletin en été, ce n'est pas une erreur. Si tu désactives la tâche, les degrés de danger disparaissent de la carte dès que leur bulletin prend fin."
       }
     },
     "errors": {

@@ -65,6 +65,172 @@
           "licenses": ["CC BY 4.0"]
         }
       ]
+    },
+    {
+      "key": "avalanche_euregio",
+      "name": "avalanche.report",
+      "url": "https://avalanche.report/",
+      "api": "https://avalanche.report/bulletins/latest/",
+      "checked": "2026-12-31",
+      "terms": [
+        {
+          "page": "https://avalanche.report/content/more/open-data/de.html",
+          "texts": [
+            "Diese Lizenzbedingungen gelten für Inhalte und Daten, die über folgende Domains einschließlich sämtlicher Subdomains veröffentlicht werden: lawinen.report avalanche.report valanghe.report Sie umfassen Daten der folgenden Lawinenwarndienste (im Folgenden „Lawinenwarndienste“): Lawinenwarndienst des Landes Tirol Lawinenwarndienst der Autonomen Provinz Bozen Lawinenwarndienst der Autonomen Provinz Trient Lawinenwarndienst Kärnten, Amt der Kärntner Landesregierung Die Daten dürfen im Rahmen der jeweils angegebenen Lizenz frei genutzt, vervielfältigt, verbreitet und bearbeitet werden, auch zu kommerziellen Zwecken. Zusätzlich gelten die Abschnitte Integrität der Originaldaten, Namensnennung und Quellenangabe sowie Fair-Use-Richtlinie. Lawinenberichte (CC BY 4.0) Creative Commons Namensnennung 4.0 International (CC BY 4.0) Rechteinhaber ist der jeweils für die Region zuständige Lawinenwarndienst.",
+            "Lawinenberichte anderer EAWS -Mitglieder, die aggregiert dargestellt werden.",
+            "Lawinenberichte sind sicherheitsrelevante amtliche Informationen. Die Erstellung eigenständiger Werke auf Grundlage dieser Daten ist ausdrücklich erwünscht. Dazu zählen insbesondere Kommentierungen, Ergänzungen, Korrekturen, Übersetzungen, Analysen und Visualisierungen. Bei der Vervielfältigung, Verbreitung und Bearbeitung von Lawinenberichten, Ereignisberichten und Blogtexten gilt: Inhalte, die als Lawinenbericht oder Veröffentlichung eines Lawinenwarndienstes wiedergegeben werden, sind unverändert zu übernehmen. Änderungen sind kenntlich zu machen. Originalinformationen sind eindeutig von Ergänzungen, Korrekturen, Übersetzungen und eigenen Einschätzungen zu unterscheiden. Bearbeitete oder erweiterte Fassungen dürfen nicht als originale oder offizielle Veröffentlichungen der Lawinenwarndienste ausgegeben werden und nicht den Eindruck einer Billigung durch diese erwecken. Die Quelle ist zu nennen und nach Möglichkeit auf das Original zu verlinken. Diese Pflichten ergeben sich aus den Bedingungen von CC BY 4.0. Bei Verstößen erlöschen die durch die Lizenz eingeräumten Rechte automatisch. Namensnennung und Quellenangabe Bei der Nutzung von Material von lawinen.report ist eine angemessene Quellenangabe erforderlich. Diese sollte nach Möglichkeit die Quelle, einen Link zum Originalmaterial und einen Hinweis auf die verwendete Lizenz enthalten. Folgende Quellenangaben werden empfohlen: Region Quellenangabe Tirol Lawinenwarndienst des Landes Tirol Südtirol Lawinenwarndienst der Autonomen Provinz Bozen Trentino Lawinenwarndienst der Autonomen Provinz Trient Kärnten Lawinenwarndienst Kärnten, Amt der Kärntner Landesregierung Etwaige Änderungen am Originalmaterial sind kenntlich zu machen. Die Quellenangabe darf nicht den Eindruck einer Unterstützung, Billigung oder offiziellen Zusammenarbeit durch lawinen.report oder die Lawinenwarndienste erwecken. Fair-Use-Richtlinie Direkte Anfragen von Applikationen an unsere Server sind im Rahmen einer üblichen Nutzung und normaler Nutzerinteraktionen zulässig. Umfangreiche Datenabrufe und Massendownloads sind nach Möglichkeit außerhalb der Hauptnutzungszeiten durchzuführen, um die Verfügbarkeit und Performance unserer Dienste nicht zu beeinträchtigen. Anfragen sind mit einem eindeutigen User-Agent zu kennzeichnen. Bei der Zwischenspeicherung (Caching) von Inhalten ist zu beachten, dass Lawinenberichte jederzeit aktualisiert werden können. Um die Verwendung veralteter Informationen zu vermeiden, empfehlen wir daher, die Aktualität der Daten regelmäßig zu überprüfen und insbesondere vor einer weiteren Verwendung den aktuellen Stand abzurufen."
+          ]
+        }
+      ],
+      "licenses": [
+        {
+          "name": "CC BY 4.0",
+          "uri": "https://creativecommons.org/licenses/by/4.0/",
+          "attribution": true
+        }
+      ],
+      "files": {
+        "de": "https://avalanche.report/bulletins/latest/EUREGIO_de_CAAMLv6.json",
+        "en": "https://avalanche.report/bulletins/latest/EUREGIO_en_CAAMLv6.json",
+        "fr": "https://avalanche.report/bulletins/latest/EUREGIO_fr_CAAMLv6.json",
+        "it": "https://avalanche.report/bulletins/latest/EUREGIO_it_CAAMLv6.json",
+        "es": "https://avalanche.report/bulletins/latest/EUREGIO_es_CAAMLv6.json"
+      },
+      "publishers": [
+        {
+          "id": "AT-07",
+          "name": "Lawinenwarndienst des Landes Tirol",
+          "licenses": ["CC BY 4.0"],
+          "datasets": [{ "title": "Lawinenbericht", "url": "https://avalanche.report/bulletin/latest" }]
+        },
+        {
+          "id": "IT-32-BZ",
+          "name": "Lawinenwarndienst der Autonomen Provinz Bozen",
+          "licenses": ["CC BY 4.0"],
+          "datasets": [{ "title": "Lawinenbericht", "url": "https://avalanche.report/bulletin/latest" }]
+        },
+        {
+          "id": "IT-32-TN",
+          "name": "Lawinenwarndienst der Autonomen Provinz Trient",
+          "licenses": ["CC BY 4.0"],
+          "datasets": [{ "title": "Lawinenbericht", "url": "https://avalanche.report/bulletin/latest" }]
+        }
+      ]
+    },
+    {
+      "key": "avalanche_carinthia",
+      "name": "avalanche.report",
+      "url": "https://avalanche.report/",
+      "api": "https://avalanche.report/bulletins/latest/",
+      "checked": "2026-12-31",
+      "same_terms_as": "avalanche_euregio",
+      "licenses": [
+        {
+          "name": "CC BY 4.0",
+          "uri": "https://creativecommons.org/licenses/by/4.0/",
+          "attribution": true
+        }
+      ],
+      "files": {
+        "de": "https://avalanche.report/bulletins/latest/AT-02_de_CAAMLv6.json",
+        "en": "https://avalanche.report/bulletins/latest/AT-02_en_CAAMLv6.json",
+        "fr": "https://avalanche.report/bulletins/latest/AT-02_fr_CAAMLv6.json",
+        "it": "https://avalanche.report/bulletins/latest/AT-02_it_CAAMLv6.json",
+        "es": "https://avalanche.report/bulletins/latest/AT-02_es_CAAMLv6.json"
+      },
+      "publishers": [
+        {
+          "id": "AT-02",
+          "name": "Lawinenwarndienst Kärnten, Amt der Kärntner Landesregierung",
+          "licenses": ["CC BY 4.0"],
+          "datasets": [{ "title": "Lawinenbericht", "url": "https://avalanche.report/bulletin/latest" }]
+        }
+      ]
+    },
+    {
+      "key": "avalanche_bavaria",
+      "name": "Lawinenwarndienst Bayern",
+      "url": "https://lawinenwarndienst.bayern.de/",
+      "api": "https://static.de-by.lawinen-warnung.eu/bulletins/latest/",
+      "checked": "2026-12-31",
+      "terms": [
+        {
+          "page": "https://lawinenwarndienst.bayern.de/presse/",
+          "texts": [
+            "Die JSON- und CAAML-Daten des Lawinenwarndienstes Bayern werden öffentlich bereitgestellt und können von Dritten technisch weiterverarbeitet werden. Die Daten unterliegen der Lizenz CC BY 4.0. Bitte beachten Sie bei der Weiterverwendung insbesondere: Quellenangabe: Geben Sie als Datenquelle den „Lawinenwarndienst Bayern“ an und verlinken Sie auf den jeweils aktuellen Lawinenlagebericht des offiziellen Internetangebots. Aktualität und Gültigkeit: Der Lawinenlagebericht wird in den Wintermonaten bei ausreichender Schneelage täglich gegen 17 Uhr veröffentlicht, ist in der Regel 24 Stunden gültig und wird bei Bedarf aktualisiert. Verwenden Sie stets den aktuellsten verfügbaren Datensatz und zeigen Sie nach Möglichkeit das Veröffentlichungs- und Gültigkeitsdatum sowie die Uhrzeit an. Korrekte Darstellung: Stellen Sie die Daten vollständig, korrekt und eindeutig dar. Veraltete oder nicht mehr gültige Daten dürfen nicht als aktuelle Informationen ausgegeben werden. Kennzeichnung von Bearbeitungen: Kennzeichnen Sie Übersetzungen, Kürzungen, Übertragungen in andere Formate, technische Aufbereitungen und eigene Ergänzungen eindeutig. Eigene Bewertungen oder Empfehlungen müssen klar von den Informationen des Lawinenwarndienstes Bayern getrennt werden. Technische Nutzung: Rufen Sie die Daten in angemessenen Abständen ab und vermeiden Sie eine unnötige Belastung oder Überlastung der technischen Infrastruktur. Zwischenspeicherungen können zur Reduzierung der Abrufe beitragen, dürfen aber nicht dazu führen, dass veraltete Daten als aktuell erscheinen. Ausfälle und fehlende Aktualisierung: Bei technischen Störungen, fehlender Aktualisierung oder Nichtverfügbarkeit der Daten muss in der weiterverarbeitenden Anwendung deutlich darauf hingewiesen werden. Geben Sie insbesondere keinen veralteten Datensatz ohne entsprechenden Aktualitätshinweis aus. Haftung und Eigenverantwortung: Die Daten werden ohne Gewähr für Aktualität, Richtigkeit, Vollständigkeit und dauerhafte Verfügbarkeit bereitgestellt. Die Weiterverwendung erfolgt eigenverantwortlich. Die Informationen ersetzen weder die Prüfung des jeweils aktuellen Lawinenlageberichts auf der offiziellen Website noch die eigenständige Beurteilung der Lawinen- und Geländesituation vor Ort."
+          ]
+        }
+      ],
+      "licenses": [
+        {
+          "name": "CC BY 4.0",
+          "uri": "https://creativecommons.org/licenses/by/4.0/",
+          "attribution": true
+        }
+      ],
+      "own": true,
+      "files": {
+        "de": "https://static.de-by.lawinen-warnung.eu/bulletins/latest/DE-BY_de_CAAMLv6.json",
+        "en": "https://static.de-by.lawinen-warnung.eu/bulletins/latest/DE-BY_en_CAAMLv6.json"
+      },
+      "publishers": [
+        {
+          "id": "DE-BY",
+          "name": "Lawinenwarndienst Bayern",
+          "licenses": ["CC BY 4.0"],
+          "datasets": [{ "title": "Lawinenlagebericht", "url": "https://lawinenwarndienst.bayern.de/" }]
+        }
+      ]
+    },
+    {
+      "key": "avalanche_switzerland",
+      "name": "WSL-Institut für Schnee- und Lawinenforschung SLF",
+      "url": "https://www.slf.ch/",
+      "api": "https://aws.slf.ch/api/bulletin/caaml",
+      "checked": "2026-12-31",
+      "terms": [
+        {
+          "page": "https://www.slf.ch/de/services-und-produkte/slf-datenservice/",
+          "texts": [
+            "Bezogen werden können folgende Datentypen: Messwerte der manuellen Messfelder, historisch (1) und Livedaten (2) Messwerte der IMIS-Stationen (automatische Stationen), historisch (1) und Livedaten (2) Ausgewählte Modellwerte (Snowpack) der IMIS-Stationen, historisch (1) und Livedaten (2) Extremwertstatistiken (Gumbel Plots) und Winterplots (3) Lawinenunfalldaten (4) Lawinenbulletin, Livedaten (5) Warnregionen (6) Lizenz ¶ Die Daten unterliegen der Lizenz CC BY 4.0. Quellenangabe ¶ Bei Darstellung, Weiterverarbeitung oder sonstiger Verwendung der Daten muss ein gut sichtbarer Verweis zur Datenquelle (WSL-Institut für Schnee und Lawinenforschung SLF) vorhanden sein, bei digitalen Produkten als Link (www.slf.ch). Falls die Daten für wissenschaftliche Publikationen verwendet werden, muss die entsprechende DOI referenziert werden (s. Kapitel Bezug von Daten und datenspezifische Nutzungsbedingungen). Vorbehalte ¶ Das SLF definiert Format und Inhalt der Serviceschnittstellen. Diese sind für den Bezug der Daten durch die Kunden ausgelegt und nicht dafür dimensioniert, die Requests der Informationssysteme der Kunden direkt zu bedienen. Es ist nicht erlaubt, elektronisch bereitgestellte Leistungen des SLF in einer Form zu nutzen, die die Infrastruktur des SLF beeinträchtigen, überlasten oder schädigen könnte.",
+            "Das Lawinenbulletin ist eine sicherheitsrelevante Warnung des Bundes. Wir bitten Datenbezüger, die Inhalte stets korrekt und aktuell darzustellen. Rückmeldungen aus dem Gelände sind unerlässlich für ein zuverlässiges Lawinenbulletin. Bitte verlinken Sie auf unser Rückmeldetool. Damit leisten Sie einen Beitrag zu einem qualitativ hochwertigen Lawinenbulletin, was in unser aller Interesse ist."
+          ]
+        }
+      ],
+      "licenses": [
+        {
+          "name": "CC BY 4.0",
+          "uri": "https://creativecommons.org/licenses/by/4.0/",
+          "attribution": true
+        }
+      ],
+      "own": true,
+      "files": {
+        "de": "https://aws.slf.ch/api/bulletin/caaml/de/json",
+        "en": "https://aws.slf.ch/api/bulletin/caaml/en/json",
+        "fr": "https://aws.slf.ch/api/bulletin/caaml/fr/json",
+        "it": "https://aws.slf.ch/api/bulletin/caaml/it/json"
+      },
+      "publishers": [
+        {
+          "id": "CH",
+          "name": "WSL-Institut für Schnee- und Lawinenforschung SLF",
+          "licenses": ["CC BY 4.0"],
+          "datasets": [{ "title": "Lawinenbulletin", "url": "https://www.slf.ch/de/lawinenbulletin-und-schneesituation/" }],
+          "feedback": "https://pro.slf.ch/reply/public/#/"
+        }
+      ]
     }
-  ]
+  ],
+  "regions": {
+    "name": "EAWS regions",
+    "url": "https://gitlab.com/eaws/eaws-regions",
+    "checked": "2026-12-31",
+    "license": {
+      "name": "CC0 1.0",
+      "uri": "https://creativecommons.org/publicdomain/zero/1.0/"
+    },
+    "license_file": "https://gitlab.com/eaws/eaws-regions/-/raw/master/LICENSE",
+    "license_sha256": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499"
+  }
 }

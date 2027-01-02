@@ -236,6 +236,9 @@ required      GET    /api/v1/gear/{id}/chain-rotation
 required      GET    /api/v1/gear/{id}/costs
 required      GET    /api/v1/gear/{id}/documents
 required      GET    /api/v1/gear/{id}/setups
+required      GET    /api/v1/geo-notices/avalanche/report
+required      GET    /api/v1/geo-notices/avalanche/status
+required      GET    /api/v1/geo-notices/avalanche/tiles/{z}/{x}/{y}
 required      GET    /api/v1/geo-notices/status
 required      GET    /api/v1/geo-notices/tiles/{z}/{x}/{y}
 required      GET    /api/v1/geo-notices/{id}

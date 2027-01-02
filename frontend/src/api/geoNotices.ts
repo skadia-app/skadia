@@ -107,3 +107,83 @@ export const findRouteClosures = (route: RouteClosuresRequest, signal?: AbortSig
 export const fetchGeoNoticeStatus = () => apiClient<GeoNoticeStatus>('/geo-notices/status')
 
 export const fetchGeoNotice = (id: number) => apiClient<GeoNotice>(`/geo-notices/${id}`)
+
+/** The state of the reports of one avalanche warning service. */
+export interface AvalancheService {
+  id: string
+  /** The key of its source. */
+  source: string
+  name: string
+  /** Its current report. */
+  url: string
+  /** Where the service asks for observations. */
+  feedback?: string
+  /** The end of its last report, null when there never was one. */
+  until: string | null
+  /**
+   * The last success of its source, or, while a report that still applies is
+   * missing there, when the source last had it. Null when it was never loaded.
+   */
+  last_success: string | null
+  /** An update of its reports can be missing, also when the source itself answers. */
+  stale: boolean
+  /** How many regions are missing because this version of Skadia lacks their outline. */
+  unknown_regions: number
+}
+
+export interface AvalancheStatus extends GeoNoticeStatus {
+  services: AvalancheService[]
+}
+
+/** Why there is no danger level. */
+type NoLevel = 'no_report' | 'not_rated' | 'no_snow' | 'unreadable' | 'old_regions'
+
+/** Where and when a statement of a report applies. */
+export interface ReportBand {
+  /** Meters or "treeline". */
+  above?: string
+  below?: string
+  time?: 'all_day' | 'earlier' | 'later'
+  /** The report has a limit that Skadia cannot read. */
+  unclear?: boolean
+}
+
+export interface AvalancheRating extends ReportBand {
+  /** 1 to 5, 0 with `no_level`. */
+  level: number
+  no_level?: NoLevel
+  /** The place within the level. */
+  step?: '-' | '=' | '+'
+}
+
+export interface AvalancheProblem extends ReportBand {
+  type: string
+  aspects: string[]
+}
+
+export interface AvalancheReport {
+  region: string
+  /** By language, like the texts of the service. */
+  names: Record<string, string>
+  level: number | null
+  no_level?: NoLevel
+  ratings: AvalancheRating[]
+  problems: AvalancheProblem[]
+  published?: string
+  titles: Record<string, string>
+  texts: Record<string, string>
+  url: string
+  from: string
+  /** The first moment after the end. */
+  until: string
+  publisher: NoticeParty
+  credit: NoticeCredit
+  source: NoticeParty
+  last_success: string | null
+  stale: boolean
+}
+
+export const fetchAvalancheStatus = () => apiClient<AvalancheStatus>('/geo-notices/avalanche/status')
+
+export const fetchAvalancheReport = (region: string) =>
+  apiClient<AvalancheReport>(`/geo-notices/avalanche/report?region=${encodeURIComponent(region)}`)

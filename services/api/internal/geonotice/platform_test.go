@@ -2,7 +2,9 @@ package geonotice
 
 import (
 	"compress/gzip"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -116,11 +118,23 @@ func record(n int, with map[string]any) map[string]any {
 
 var testDay = time.Date(2026, 5, 10, 0, 0, 0, 0, time.UTC)
 
+// noChanges is the signal of a platform without changes and deletions.
+var noChanges = func() string {
+	sum := sha256.Sum256([]byte("\n\n"))
+	return hex.EncodeToString(sum[:])
+}()
+
+func load(t *testing.T, source Source) ([]Entry, error) {
+	t.Helper()
+	loaded, err := source.Load(t.Context(), testDay, noChanges)
+	return loaded.Entries, err
+}
+
 // one loads a single record.
 func one(t *testing.T, with map[string]any) Entry {
 	t.Helper()
 	_, source := newPlatform(t, record(1, with))
-	entries, err := source.Load(t.Context(), testDay)
+	entries, err := load(t, source)
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("%d entries: %v", len(entries), err)
 	}
@@ -248,12 +262,14 @@ func TestPlatformKinds(t *testing.T) {
 func TestPlatformPages(t *testing.T) {
 	five := []map[string]any{record(1, nil), record(2, nil), record(3, nil), record(4, nil), record(5, nil)}
 	p, source := newPlatform(t, five...)
-	entries, err := source.Load(t.Context(), testDay)
+	entries, err := load(t, source)
 	if err != nil || len(entries) != 5 {
 		t.Fatalf("%d entries: %v", len(entries), err)
 	}
-	if last := p.requests[len(p.requests)-1]; !strings.Contains(last, "ends_after=2026-05-09") || !strings.Contains(last, "page=3") {
-		t.Errorf("want the notices that still apply west of Greenwich, to the last page: %s", last)
+	if !slices.ContainsFunc(p.requests, func(asked string) bool {
+		return strings.Contains(asked, "ends_after=2026-05-09") && strings.Contains(asked, "page=3")
+	}) {
+		t.Errorf("want the notices that still apply west of Greenwich, to the last page: %s", p.requests)
 	}
 
 	for name, spoil := range map[string]func(p *platform, w http.ResponseWriter, r *http.Request) bool{
@@ -273,6 +289,12 @@ func TestPlatformPages(t *testing.T) {
 			if r.URL.Query().Get("page") == "3" {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return true
+			}
+			return false
+		},
+		"a change while it is read": func(p *platform, _ http.ResponseWriter, r *http.Request) bool {
+			if r.URL.Query().Get("page") == "3" {
+				p.changes = []map[string]any{{"uuid": testID(1), "updated_at": "2026-05-10T10:00:00Z"}}
 			}
 			return false
 		},
@@ -307,13 +329,13 @@ func TestPlatformPages(t *testing.T) {
 	} {
 		p, source := newPlatform(t, five...)
 		p.before = func(w http.ResponseWriter, r *http.Request) bool { return spoil(p, w, r) }
-		if entries, err := source.Load(t.Context(), testDay); err == nil {
+		if entries, err := load(t, source); err == nil {
 			t.Errorf("%s: took %d entries for the whole stock", name, len(entries))
 		}
 	}
 
 	_, source = newPlatform(t, record(1, map[string]any{"uuid": ""}))
-	if _, err := source.Load(t.Context(), testDay); err == nil {
+	if _, err := load(t, source); err == nil {
 		t.Error("a record without an identifier was accepted")
 	}
 }
@@ -330,7 +352,7 @@ func TestPlatformAnswerSize(t *testing.T) {
 		_ = zipped.Close()
 		return true
 	}
-	if _, err := source.Load(t.Context(), testDay); err == nil || !strings.Contains(err.Error(), "too large") {
+	if _, err := load(t, source); err == nil || !strings.Contains(err.Error(), "too large") {
 		t.Errorf("an answer that grows beyond the limit when unpacked: %v", err)
 	}
 
@@ -355,11 +377,11 @@ func TestPlatformSignal(t *testing.T) {
 	p.changes = []map[string]any{{"uuid": testID(1), "updated_at": "2026-05-09T10:00:00Z"}, {"uuid": testID(2), "updated_at": "2026-05-09T11:00:00Z"}, {"uuid": testID(3), "updated_at": "2026-05-09T12:00:00Z"}}
 	signal := func() string {
 		t.Helper()
-		s, err := source.signal(t.Context(), testDay)
+		s, err := source.Signal(t.Context(), testDay)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return s
+		return signalOf(testDay, s)
 	}
 	first := signal()
 	if !strings.Contains(p.requests[0], "updated_after=2026-05-09") {
@@ -373,7 +395,9 @@ func TestPlatformSignal(t *testing.T) {
 	second := signal()
 	p.deleted = []map[string]any{{"uuid": testID(4), "name": "Trail", "deleted_at": "2026-05-09T13:00:00Z"}}
 	third := signal()
-	next, err := source.signal(t.Context(), testDay.AddDate(0, 0, 1))
+	tomorrow := testDay.AddDate(0, 0, 1)
+	next, err := source.Signal(t.Context(), tomorrow)
+	next = signalOf(tomorrow, next)
 	if err != nil || len(map[string]bool{first: true, second: true, third: true, next: true}) != 4 {
 		t.Errorf("a change, a deletion and a new day each count: %v", err)
 	}

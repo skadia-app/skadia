@@ -10,8 +10,9 @@ import (
 )
 
 // sourcesJSON holds the terms of use that were checked for each source. The
-// weekly check of the services (frontend/live/closureSources.live.ts) reads
-// the same file and compares it with what the source says today.
+// weekly check of the services (noticeSources.live.ts and
+// avalancheReports.live.ts in frontend/live) reads the same file and compares
+// it with what the sources say today.
 //
 //go:embed sources.json
 var sourcesJSON []byte
@@ -25,6 +26,11 @@ type Terms struct {
 	Checked    string             `json:"checked"`
 	Licenses   []CheckedLicense   `json:"licenses"`
 	Publishers []CheckedPublisher `json:"publishers"`
+	// Own: the source publishes its notices itself, so its name is the
+	// author that a license can ask for.
+	Own bool `json:"own"`
+	// Files are the addresses of the avalanche reports by language.
+	Files map[string]string `json:"files"`
 }
 
 // CheckedLicense is a license that allows Skadia to show a notice.
@@ -38,7 +44,10 @@ type CheckedLicense struct {
 // says itself.
 type CheckedPublisher struct {
 	ID       string    `json:"id"`
+	Name     string    `json:"name"`
 	Datasets []Dataset `json:"datasets"`
+	// Feedback is where the publisher asks readers for observations.
+	Feedback string `json:"feedback"`
 }
 
 // Dataset is where a publisher offers its notices itself.
@@ -77,7 +86,7 @@ func (t Terms) allows(e Entry) bool {
 	if i < 0 {
 		return false
 	}
-	return !t.Licenses[i].Attribution || e.Organization.Name != "" || e.Publisher.Name != "" && e.Publisher.Name != t.Name
+	return !t.Licenses[i].Attribution || e.Organization.Name != "" || e.Publisher.Name != "" && (t.Own || e.Publisher.Name != t.Name)
 }
 
 // datasets returns where the publisher offers notices about the activities

@@ -35,51 +35,69 @@ func (s Source) Run(ctx context.Context, db *pgxpool.Pool, now time.Time, full b
 	}
 	now = now.UTC()
 	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	signal, err := s.signal(ctx, day)
+	asked, err := s.Signal(ctx, day)
 	if err != nil {
 		return err
 	}
+	signal := signalOf(day, asked)
 	left := stored.left
 	if signal == stored.signal {
 		if err := s.confirm(ctx, db, signal, now); err != nil {
 			return err
 		}
-	} else {
-		entries, err := s.Load(ctx, day)
-		if err != nil {
-			return err
-		}
-		again, err := s.signal(ctx, day)
-		if err != nil {
-			return err
-		}
-		if again != signal {
-			return errors.New("the source changed while it was read")
-		}
-		stock, err := s.sort(entries, stored.notices)
-		if err != nil {
-			return err
-		}
-		if err := s.save(ctx, db, stock, stored.loads, signal, now); err != nil {
-			return err
-		}
-		left = stock.left
+	} else if left, err = s.renew(ctx, db, stored, day, asked, now); err != nil {
+		return err
 	}
 	if left.skipped > 0 || left.unlicensed > 0 {
 		message(MessageLeftOut, map[string]any{"skipped": left.skipped, "unlicensed": left.unlicensed, "detail": left.detail})
+		return nil
+	}
+	if !s.Issues {
+		return nil
+	}
+	gaps, err := s.gaps(ctx, db, now)
+	if err != nil {
+		return err
+	}
+	if gaps.regions > 0 || gaps.reports > 0 {
+		message(MessageGaps, map[string]any{"regions": gaps.regions, "reports": gaps.reports, "detail": gaps.detail})
 	}
 	return nil
 }
 
-// signal is the signal of the source together with what else decides about
-// the stored stock.
-func (s Source) signal(ctx context.Context, day time.Time) (string, error) {
-	source, err := s.Signal(ctx, day)
+// renew loads the stock of the day and stores it instead of the one before.
+func (s Source) renew(ctx context.Context, db *pgxpool.Pool, stored storedState, day time.Time, asked string, now time.Time) (leftOut, error) {
+	loaded, err := s.Load(ctx, day, asked)
 	if err != nil {
-		return "", err
+		return leftOut{}, err
 	}
+	stock, err := s.sort(loaded.Entries, stored.notices)
+	if err != nil {
+		return leftOut{}, err
+	}
+	again := loaded.Again
+	if s.Issues {
+		later, err := stock.mergeIssues(stored.issues, now)
+		if err != nil {
+			return leftOut{}, err
+		}
+		again = again || later
+	}
+	signal := signalOf(day, asked)
+	if again {
+		signal = "" // of no stock: the next run loads
+	}
+	if err := s.save(ctx, db, stock, stored.loads, signal, now); err != nil {
+		return leftOut{}, err
+	}
+	return stock.left, nil
+}
+
+// signalOf is the signal of the source together with what else decides about
+// the stored stock.
+func signalOf(day time.Time, source string) string {
 	sum := sha256.Sum256(fmt.Appendf(nil, "%d %s %s %s", reading, termsDigest, day.Format(time.DateOnly), source))
-	return hex.EncodeToString(sum[:]), nil
+	return hex.EncodeToString(sum[:])
 }
 
 // leftOut is what a stock lacks.
@@ -94,6 +112,9 @@ type stock struct {
 	store []Entry
 	keep  []string
 	left  leftOut
+	// unconfirmed are the publishers that are missing from the source while
+	// their stored issue still applies.
+	unconfirmed []string
 }
 
 // maxNamedEntries bounds how many unusable entries the detail of a run names.
@@ -103,7 +124,7 @@ const maxNamedEntries = 5
 // one that was checked nothing of an entry is stored, readable or not.
 // Whether the load as a whole is usable is judged by all that was delivered.
 func (s Source) sort(entries []Entry, stored int) (stock, error) {
-	if len(entries) == 0 && stored > 0 && !s.EmptyIsValid {
+	if len(entries) == 0 && stored > 0 && !s.EmptyIsValid && !s.Issues {
 		return stock{}, errors.New("the source sent no notices at all")
 	}
 	var out stock

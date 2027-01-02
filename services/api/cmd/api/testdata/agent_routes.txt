@@ -331,6 +331,11 @@ none the texts of notices about closed trails come from strangers
   GET /api/v1/geo-notices/{id}
   POST /api/v1/geo-notices/route-closures
 
+none the words of the warning services come from outside, and a level alone must not look like advice
+  GET /api/v1/geo-notices/avalanche/report
+  GET /api/v1/geo-notices/avalanche/status
+  GET /api/v1/geo-notices/avalanche/tiles/{z}/{x}/{y}
+
 none connecting a Garmin account and choosing what it brings stays with the person
   DELETE /api/v1/import/garmin/connection
   GET /api/v1/import/garmin/connection

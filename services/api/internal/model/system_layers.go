@@ -36,6 +36,7 @@ type SystemLayerDescriptor struct {
 // with the rows that the migrations add to system_layer_visibility.
 var SystemLayers = []SystemLayerDescriptor{
 	{Key: "trail_closures", Category: SystemLayerCategoryVector, DefaultLabel: "Wegsperrungen"},
+	{Key: "avalanche_reports", Category: SystemLayerCategoryVector, DefaultLabel: "Lawinenlage"},
 	{Key: "summits", Category: SystemLayerCategoryVector, DefaultLabel: "Gipfel", RequiredCapability: capabilities.KeySystemLayersVector},
 	{Key: "waters", Category: SystemLayerCategoryVector, DefaultLabel: "Gewässer", RequiredCapability: capabilities.KeySystemLayersVector},
 	{Key: "forests", Category: SystemLayerCategoryVector, DefaultLabel: "Wälder", RequiredCapability: capabilities.KeySystemLayersVector},

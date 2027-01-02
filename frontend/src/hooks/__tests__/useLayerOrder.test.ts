@@ -79,7 +79,7 @@ describe('useLayerOrder summit ids', () => {
     )
     const { result } = renderHook(() => useLayerOrder())
     // mergeWithDefaults keeps the saved entry and its saved position.
-    const keys = result.current.layerEntries.map(e => e.key)
+    const keys = result.current.layerEntries.filter(e => e.zone === 'above').map(e => e.key)
     expect(keys.slice(0, 3)).toEqual(['trailClosures', 'waters', 'summits'])
     expect(result.current.layerEntries.find(e => e.key === 'summits')?.maplibreIds).toEqual(['summits-layer'])
 
@@ -109,27 +109,36 @@ describe('useLayerOrder summit ids', () => {
   })
 })
 
-describe('useLayerOrder with the closed trails', () => {
+describe('useLayerOrder with the closed trails and the avalanche reports', () => {
   beforeEach(() => localStorage.clear())
   afterEach(() => localStorage.clear())
 
-  const keys = () => renderHook(() => useLayerOrder()).result.current.layerEntries.map(({ key }) => key)
-  const save = (...entries: string[]) =>
-    localStorage.setItem(LS_KEY, JSON.stringify(entries.map(key => ({ key, zone: 'above', maplibreIds: [] }))))
+  const keysOf = (zone: string) =>
+    renderHook(() => useLayerOrder())
+      .result.current.layerEntries.filter(entry => entry.zone === zone)
+      .map(({ key }) => key)
+  const save = (zone: string, ...keys: string[]) =>
+    localStorage.setItem(LS_KEY, JSON.stringify(keys.map(key => ({ key, zone, maplibreIds: [] }))))
 
-  it('starts with the closed trails on top', () => {
-    expect(keys()[0]).toBe('trailClosures')
+  it('starts with the closed trails on top and the avalanche reports first below the activities', () => {
+    expect(keysOf('above')[0]).toBe('trailClosures')
+    expect(keysOf('below')[0]).toBe('avalancheReports')
   })
 
   it('puts them on top of an order from before they existed, and other new layers at the end', () => {
-    save('waters', 'summits', 'forests', 'amenities')
-    const order = keys()
+    save('above', 'waters', 'summits', 'forests', 'amenities')
+    const order = keysOf('above')
     expect(order.slice(0, 5)).toEqual(['trailClosures', 'waters', 'summits', 'forests', 'amenities'])
     expect(order.indexOf('visitedPois')).toBeGreaterThan(4)
   })
 
+  it('puts the avalanche reports first below the activities in an order from before they existed', () => {
+    save('below', 'summits')
+    expect(keysOf('below').slice(0, 2)).toEqual(['avalancheReports', 'summits'])
+  })
+
   it('keeps the place the user gave them', () => {
-    save('waters', 'trailClosures', 'summits')
-    expect(keys().slice(0, 3)).toEqual(['waters', 'trailClosures', 'summits'])
+    save('above', 'waters', 'trailClosures', 'summits')
+    expect(keysOf('above').slice(0, 3)).toEqual(['waters', 'trailClosures', 'summits'])
   })
 })

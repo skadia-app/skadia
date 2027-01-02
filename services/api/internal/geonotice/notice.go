@@ -1,6 +1,6 @@
 // Package geonotice keeps notices about places that apply for a limited
-// time, such as closed trails: it loads them from their sources, stores them
-// and answers what the map shows.
+// time, such as closed trails and avalanche reports: it loads them from their
+// sources, stores them and answers what the map shows.
 //
 // A source delivers its whole stock with every load; the stock replaces the
 // stored one in one transaction. What the sources have in common lives here:
@@ -18,6 +18,8 @@ import (
 const (
 	KindClosure = "closure"
 	KindHint    = "hint"
+	// KindAvalanche is an avalanche report, with its details in Report.
+	KindAvalanche = "avalanche"
 )
 
 // ReasonOther stands for a reason without a name of its own.
@@ -77,12 +79,17 @@ type Notice struct {
 	Ways           []Way
 	Areas          []Area
 	UpdatedAt      time.Time
+	Report         *Report // of an avalanche report, else nil
 }
 
 // Area is one geometry of a notice and the place of its symbol.
 type Area struct {
 	Geometry orb.Geometry
 	Symbol   orb.Point
+	// Region and Names (by language) are set when the area is a region that
+	// the source knows by an identifier.
+	Region string
+	Names  map[string]string
 }
 
 // Entry is one record of a source: a notice, or why there is none.

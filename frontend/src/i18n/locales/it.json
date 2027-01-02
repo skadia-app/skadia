@@ -1100,6 +1100,7 @@
       },
       "system": {
         "trailClosures": "Chiusure dei sentieri",
+        "avalancheReports": "Pericolo valanghe",
         "summits": "Vette e passi",
         "waters": "Acque",
         "forests": "Boschi",
@@ -1419,6 +1420,88 @@
         "motor_vehicles": "Veicoli a motore",
         "other": "Altre attività"
       }
+    },
+    "avalanche": {
+      "card": "Bollettino valanghe",
+      "areas": {
+        "AT-07": "Tirolo",
+        "IT-32-BZ": "Alto Adige",
+        "IT-32-TN": "Trentino",
+        "AT-02": "Carinzia",
+        "DE-BY": "Baviera",
+        "CH": "Svizzera"
+      },
+      "levels": {
+        "1": "debole",
+        "2": "moderato",
+        "3": "marcato",
+        "4": "forte",
+        "5": "molto forte"
+      },
+      "level": "Pericolo valanghe: {{name}}",
+      "lastLevel": "Ultimo grado {{level}}, {{name}}",
+      "noLevel": {
+        "no_report": "Per questa zona non c'è un bollettino.",
+        "not_rated": "Il servizio valanghe non indica un grado di pericolo.",
+        "no_snow": "Niente neve, quindi nessun grado di pericolo.",
+        "unreadable": "Skadia non riesce a leggere il grado di pericolo. Consulta il bollettino ufficiale.",
+        "old_regions": "Skadia non conosce i confini attuali delle zone. Consulta il bollettino ufficiale; un aggiornamento di Skadia aiuta."
+      },
+      "above": "sopra {{height}}",
+      "below": "sotto {{height}}",
+      "between": "da {{from}} a {{to}}",
+      "aboveTreeline": "sopra il limite del bosco",
+      "belowTreeline": "sotto il limite del bosco",
+      "unclear": "quota o momento della giornata illeggibili",
+      "times": {
+        "earlier": "inizialmente",
+        "later": "più tardi nella giornata"
+      },
+      "aspects": {
+        "N": "N",
+        "NE": "NE",
+        "E": "E",
+        "SE": "SE",
+        "S": "S",
+        "SW": "SO",
+        "W": "O",
+        "NW": "NO"
+      },
+      "problemsTitle": "Problemi",
+      "problems": {
+        "new_snow": "Neve fresca",
+        "wind_slab": "Neve ventata",
+        "persistent_weak_layers": "Strati deboli persistenti",
+        "wet_snow": "Neve bagnata",
+        "gliding_snow": "Slittamento di neve",
+        "cornices": "Cornici",
+        "no_distinct_avalanche_problem": "Nessun problema valanghivo particolare",
+        "favourable_situation": "Situazione favorevole",
+        "other": "Altro problema"
+      },
+      "over": "Questo bollettino è scaduto: {{date}}. Skadia non ne ha ancora uno più recente. Consulta il bollettino ufficiale.",
+      "overWithoutReport": "Fino al {{date}} il servizio non aveva un bollettino per questa zona. Skadia non ha ancora un'edizione più recente. Consulta il bollettino ufficiale.",
+      "valid": "Valido",
+      "published": "Pubblicato",
+      "ratings": "Gradi",
+      "openReport": "Bollettino ufficiale attuale",
+      "shortened": "Abbreviato ed elaborato da Skadia. Fa fede il bollettino ufficiale.",
+      "asOf": "Ultimo recupero: {{date}}",
+      "stale": "Potrebbe mancare un aggiornamento, ultimo recupero: {{date}}",
+      "gone": "Per questa zona non c'è più un bollettino salvato.",
+      "loadFailed": "Impossibile caricare il bollettino valanghe.",
+      "neverLoaded": "{{names}}: nessun bollettino ancora recuperato",
+      "noReport": "{{name}}: al momento nessun bollettino in Skadia",
+      "lastReport": "{{name}}: al momento nessun bollettino valido in Skadia, l'ultimo valeva fino al {{date}}",
+      "unknownRegions_one": "{{name}}: manca {{count}} zona perché Skadia non ne conosce i confini",
+      "unknownRegions_other": "{{name}}: mancano {{count}} zone perché Skadia non ne conosce i confini",
+      "gap": "Grado mancante: bollettino scaduto o illeggibile",
+      "noLevelArea": "Il servizio non indica un grado",
+      "highest": "Grado più alto indicato nel bollettino. Un aumento nel corso della giornata può essere solo nel testo.",
+      "click": "Fai clic su una zona per vederne il bollettino.",
+      "noGuarantee": "L'assenza di colore non significa assenza di pericolo. Le valanghe sono possibili anche al grado 1.",
+      "covered": "Bollettini per: {{names}}.",
+      "feedback": "Segnala un'osservazione: {{name}}"
     }
   },
   "account": {
@@ -1943,6 +2026,7 @@
       "activityDerivedRefresh": "Aggiorna dati di attrezzatura e lift",
       "geodataOfflineMap": "Mappa offline",
       "trailClosures": "Chiusure dei sentieri",
+      "avalancheReports": "Bollettini valanghe",
       "valueCheck": "Controllo dei valori",
       "streamRecompute": "Ricalcolo dei dati del percorso",
       "activitySportChanges": "Aggiorna i valori dopo un cambio di sport",
@@ -15681,6 +15765,7 @@
       "insufficient_disk": "Spazio su disco insufficiente",
       "owner_not_permitted": "Disattivata, perché il proprietario non è più autorizzato a eseguirla",
       "geo_notices_left_out": "Non ripresi: avvisi con licenza non verificata ({{unlicensed}}), voci inutilizzabili ({{skipped}}).",
+      "geo_notices_gaps": "Incompleto: zone con confini sconosciuti ({{regions}}), bollettini senza un grado di pericolo leggibile ({{reports}}).",
       "failedWithoutReason": "L’esecuzione non è riuscita. Il messaggio tecnico è riportato sotto."
     },
     "catalog": {
@@ -15794,6 +15879,22 @@
       "geo_notices_digitize_the_planet": {
         "label": "Recupera le chiusure dei sentieri",
         "description": "Carica ogni ora i sentieri e le falesie chiusi da Digitize the Planet. Senza modifiche bastano poche richieste; una volta al giorno e con l'avvio manuale carica tutto. Se disattivi l'operazione, l'ultimo stato resta visibile e dopo 26 ore risulta non aggiornato."
+      },
+      "geo_notices_avalanche_euregio": {
+        "label": "Recupera i bollettini valanghe di Tirolo, Alto Adige e Trentino",
+        "description": "Chiede ogni 15 minuti se ci sono nuovi bollettini valanghe per Tirolo, Alto Adige e Trentino e li carica solo se qualcosa è cambiato. I servizi pubblicano per lo più alle 17. In estate non ci sono bollettini: non è un errore. Se disattivi l'operazione, i gradi di pericolo spariscono dalla mappa appena il loro bollettino scade."
+      },
+      "geo_notices_avalanche_carinthia": {
+        "label": "Recupera i bollettini valanghe della Carinzia",
+        "description": "Chiede ogni 15 minuti se ci sono nuovi bollettini valanghe per la Carinzia e li carica solo se qualcosa è cambiato. I servizi pubblicano per lo più alle 17. In estate non ci sono bollettini: non è un errore. Se disattivi l'operazione, i gradi di pericolo spariscono dalla mappa appena il loro bollettino scade."
+      },
+      "geo_notices_avalanche_bavaria": {
+        "label": "Recupera i bollettini valanghe della Baviera",
+        "description": "Chiede ogni 15 minuti se ci sono nuovi bollettini valanghe per la Baviera e li carica solo se qualcosa è cambiato. I servizi pubblicano per lo più alle 17. In estate non ci sono bollettini: non è un errore. Se disattivi l'operazione, i gradi di pericolo spariscono dalla mappa appena il loro bollettino scade."
+      },
+      "geo_notices_avalanche_switzerland": {
+        "label": "Recupera i bollettini valanghe della Svizzera",
+        "description": "Chiede ogni 15 minuti se ci sono nuovi bollettini valanghe per la Svizzera e li carica solo se qualcosa è cambiato. I servizi pubblicano per lo più alle 17. In estate non ci sono bollettini: non è un errore. Se disattivi l'operazione, i gradi di pericolo spariscono dalla mappa appena il loro bollettino scade."
       }
     },
     "errors": {

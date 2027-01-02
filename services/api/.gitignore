@@ -4,6 +4,7 @@
 /api
 /applicablemodifiersgen
 /geargen
+/gen-avalanche-regions
 /gen-osm-catalog
 /landmark_admissibility_check
 /lift_detect_db_scan

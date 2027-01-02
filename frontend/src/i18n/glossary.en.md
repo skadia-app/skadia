@@ -78,3 +78,4 @@
 - Dashboard, years: week from (counted from 1 January, no calendar week), strongest year, biggest trip, most ascent/descent (of the trips of a week; biggest trip if there is none), first time at the top, around this time.
 - Health data from Garmin Connect: health data, daily values, fitness age, history (values of earlier years), training readiness, Garmin’s training load, partial sleep scores, curves over the day, heart rate curve, oxygen saturation, archive (the export archive from Garmin).
 - Keyboard shortcuts (settings): Tastenkürzel = keyboard shortcut, ausschalten = switch off. Keys: Ctrl, Alt, Shift, Space; on a Mac Command, Control, Option.
+- Avalanche danger (map layer): avalanche report, danger level (short: level; 1 low, 2 moderate, 3 considerable, 4 high, 5 very high), avalanche problem (new snow, wind slab, persistent weak layer, wet snow, gliding snow, cornices), warning service, region, treeline.

@@ -6,7 +6,7 @@ import type * as maplibregl from '@/lib/maplibre'
 const AFTER_TOUCH_MS = 1000
 
 /** Two taps within this time and distance are a double tap. */
-const DOUBLE_TAP_MS = 300
+export const DOUBLE_TAP_MS = 300
 const DOUBLE_TAP_PX = 25
 
 /** Two presses of the mouse within this time and distance are a double click, unless the browser says otherwise. */

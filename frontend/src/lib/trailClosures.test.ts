@@ -8,13 +8,13 @@ import {
 } from '@maplibre/maplibre-gl-style-spec'
 import { describe, expect, it } from 'vitest'
 import type { NoticeSourceStatus } from '@/api/geoNotices'
+import { noticeSource } from './noticeTiles'
 import {
   CLOSURE_LINE_LAYERS,
   CLOSURE_SYMBOL_LAYERS,
   closureAttribution,
   closureLayers,
   closurePhase,
-  closureSource,
   TRAIL_CLOSURES,
 } from './trailClosures'
 
@@ -101,7 +101,7 @@ describe('closed trails on the map', () => {
     const style = {
       version: 8,
       glyphs: 'https://example.test/{fontstack}/{range}.pbf',
-      sources: { [TRAIL_CLOSURES]: closureSource('a', 'b') },
+      sources: { [TRAIL_CLOSURES]: noticeSource('/a', 'b', 'c') },
       layers: closureLayers({ now: NOW, climbing: false, startLabel: String }),
     }
     expect(validateStyleMin(style as StyleSpecification)).toEqual([])
@@ -127,7 +127,7 @@ describe('a single notice', () => {
   })
 })
 
-describe('the source of the tiles', () => {
+describe('the credit on the map', () => {
   it('names authors whose license asks for it, as text', () => {
     const credit = (name: string, required: boolean) => ({
       author: { name },
@@ -140,11 +140,5 @@ describe('the source of the tiles', () => {
       credits: [credit('<b>Park</b>', true), credit('Free', false), credit('Source', true)],
     } as unknown as NoticeSourceStatus
     expect(closureAttribution([source])).toBe('Source, &lt;b&gt;Park&lt;/b&gt;')
-  })
-
-  it('asks for the tiles of one state', () => {
-    expect(closureSource('a b', '').tiles).toEqual([
-      `${window.location.origin}/api/v1/geo-notices/tiles/{z}/{x}/{y}?state=a%20b`,
-    ])
   })
 })
