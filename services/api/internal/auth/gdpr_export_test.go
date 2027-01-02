@@ -299,4 +299,7 @@ func TestOperationExport(t *testing.T) {
 	if !slices.Equal(names, []string{"access_name", "summary", "summary_params", "request_id", "tool_name", "requested_at", "completed_at", "state"}) {
 		t.Fatal(names)
 	}
+	if listed := columnsMapToExported(map[string][]columnInfo{"agent_operations": columns})["agent_operations"]; !slices.Equal(listed, names) {
+		t.Errorf("columns.json lists %v", listed)
+	}
 }
