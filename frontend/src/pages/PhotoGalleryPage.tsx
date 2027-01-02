@@ -13,8 +13,11 @@ import { isVideoPhoto, type ActivityPhoto } from '@/api/activityPhotos'
 import ActivityMiniCard from '@/components/ActivityMiniCard'
 import AuthenticatedImage from '@/components/AuthenticatedImage'
 import AuthenticatedMedia from '@/components/AuthenticatedMedia'
+import { LoadFailed } from '@/components/gear/workshop/readState'
+import { ListEnd } from '@/components/ListEnd'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
+import { REPORT_OFFLINE } from '@/lib/offlineQuery'
 import { cn } from '@/lib/utils'
 import { useDebounce } from '@/lib/useDebounce'
 import { localeForLanguage, isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
@@ -41,29 +44,27 @@ export default function PhotoGalleryPage() {
   const debouncedQuery = useDebounce(searchQuery, 300)
   const isSearching = semanticPhotoSearchAvailable && debouncedQuery.length >= 2
 
-  // Feed — infinite scroll
-  const {
-    data: feedData,
-    fetchNextPage,
-    hasNextPage,
-    isFetchingNextPage,
-    isLoading: isFeedLoading,
-  } = useInfiniteQuery({
+  // Feed — page by page
+  const feedQuery = useInfiniteQuery({
     queryKey: ['photo-feed', sortMode],
     queryFn: ({ pageParam }) => listPhotoFeed(sortMode, pageParam as number),
     getNextPageParam: (lastPage: PhotoFeedPage) => lastPage.next_page ?? undefined,
     initialPageParam: 1,
     enabled: !isSearching,
+    ...REPORT_OFFLINE,
   })
 
   // Search
-  const { data: searchResults = [], isLoading: isSearchLoading } = useQuery({
+  const searchPhotosQuery = useQuery({
     queryKey: ['photo-search', debouncedQuery],
     queryFn: () => searchPhotos(debouncedQuery),
     enabled: isSearching,
+    ...REPORT_OFFLINE,
   })
+  const searchResults = searchPhotosQuery.data ?? []
+  const searchFailed = searchPhotosQuery.isError && !searchPhotosQuery.isFetching
 
-  const allGroups = feedData?.pages.flatMap(p => p.groups ?? []) ?? []
+  const allGroups = feedQuery.data?.pages.flatMap(p => p.groups ?? []) ?? []
 
   function openLightbox(photos: ActivityPhoto[], index: number) {
     setLightbox({ photos, index })
@@ -118,22 +119,36 @@ export default function PhotoGalleryPage() {
 
       {/* Content */}
       {isSearching ? (
-        <SearchResultsGrid
-          results={searchResults}
-          isLoading={isSearchLoading}
-          onOpen={openLightbox}
-          query={debouncedQuery}
-        />
+        <>
+          {(searchResults.length > 0 || !searchFailed) && (
+            <SearchResultsGrid
+              results={searchResults}
+              isLoading={searchPhotosQuery.isLoading || (searchPhotosQuery.isError && searchResults.length === 0)}
+              onOpen={openLightbox}
+              query={debouncedQuery}
+            />
+          )}
+          {searchFailed && (
+            <LoadFailed
+              onRetry={searchPhotosQuery.refetch}
+              text={t('photoGallery.loadError')}
+              className="justify-center"
+            />
+          )}
+        </>
       ) : (
-        <FeedView
-          groups={allGroups}
-          sortMode={sortMode}
-          isLoading={isFeedLoading}
-          hasNextPage={!!hasNextPage}
-          isFetchingNextPage={isFetchingNextPage}
-          onFetchNextPage={fetchNextPage}
-          onOpen={openLightbox}
-        />
+        <>
+          {(allGroups.length > 0 || !feedQuery.isError) && (
+            <FeedView groups={allGroups} sortMode={sortMode} isLoading={feedQuery.isLoading} onOpen={openLightbox} />
+          )}
+          <ListEnd
+            query={feedQuery}
+            failedText={t('photoGallery.loadError')}
+            moreText={t('photoGallery.loadMore')}
+            buttonClass="px-4 py-2 text-sm rounded-lg bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-700 dark:text-neutral-300 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
+            className="justify-center py-2"
+          />
+        </>
       )}
 
       {lightbox && (
@@ -149,17 +164,11 @@ function FeedView({
   groups,
   sortMode,
   isLoading,
-  hasNextPage,
-  isFetchingNextPage,
-  onFetchNextPage,
   onOpen,
 }: {
   groups: PhotoFeedGroup[]
   sortMode: PhotoSortMode
   isLoading: boolean
-  hasNextPage: boolean
-  isFetchingNextPage: boolean
-  onFetchNextPage: () => void
   onOpen: (photos: ActivityPhoto[], index: number) => void
 }) {
   const { t } = useTranslation()
@@ -180,18 +189,6 @@ function FeedView({
       {groups.map(group => (
         <PhotoFeedGroupView key={group.group_key} group={group} sortMode={sortMode} onOpen={onOpen} />
       ))}
-
-      {hasNextPage && (
-        <div className="flex justify-center py-2">
-          <button
-            onClick={onFetchNextPage}
-            disabled={isFetchingNextPage}
-            className="px-4 py-2 text-sm rounded-lg bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-700 dark:text-neutral-300 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
-          >
-            {isFetchingNextPage ? t('photoGallery.loading') : t('photoGallery.loadMore')}
-          </button>
-        </div>
-      )}
     </div>
   )
 }

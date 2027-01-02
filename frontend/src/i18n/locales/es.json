@@ -5815,7 +5815,7 @@
     "sortByAdded": "Añadidas",
     "emptyTitle": "Aún no hay fotos",
     "emptyDescription": "Las fotos pueden subirse al editar una actividad.",
-    "loading": "Cargando…",
+    "loadError": "No se pudieron cargar las fotos.",
     "loadMore": "Cargar más",
     "today": "Hoy",
     "yesterday": "Ayer",
@@ -14564,6 +14564,7 @@
     "untitled": "Entrenamiento sin título",
     "steps": "Pasos: {{count}}",
     "loadMore": "Cargar más",
+    "loadError": "No se pudieron cargar los entrenamientos.",
     "title": "Entrenamientos",
     "completedCount": "{{count}}× completado"
   },

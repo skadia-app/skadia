@@ -2,17 +2,21 @@ import { useInfiniteQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { fetchWorkouts } from '@/api/workouts'
+import { ListEnd } from '@/components/ListEnd'
+import { REPORT_OFFLINE } from '@/lib/offlineQuery'
 
 const PAGE_SIZE = 20
 
 export default function WorkoutsPage() {
   const { t } = useTranslation()
-  const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } = useInfiniteQuery({
+  const workoutsQuery = useInfiniteQuery({
     queryKey: ['workouts'],
     queryFn: ({ pageParam = 0 }) => fetchWorkouts(PAGE_SIZE, pageParam as number),
     getNextPageParam: (lastPage, allPages) => (lastPage.length === PAGE_SIZE ? allPages.flat().length : undefined),
     initialPageParam: 0,
+    ...REPORT_OFFLINE,
   })
+  const { data, isLoading, isError } = workoutsQuery
 
   const workouts = data?.pages.flat() ?? []
 
@@ -24,7 +28,7 @@ export default function WorkoutsPage() {
     <div className="max-w-4xl mx-auto p-6">
       <h1 className="text-2xl font-bold mb-6">{t('workouts.title')}</h1>
       {workouts.length === 0 ? (
-        <p className="text-neutral-500">{t('workouts.empty')}</p>
+        !isError && <p className="text-neutral-500">{t('workouts.empty')}</p>
       ) : (
         <div className="space-y-2">
           {workouts.map(w => (
@@ -47,17 +51,15 @@ export default function WorkoutsPage() {
               </div>
             </Link>
           ))}
-          {hasNextPage && (
-            <button
-              onClick={() => fetchNextPage()}
-              disabled={isFetchingNextPage}
-              className="w-full py-2 text-sm text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300 disabled:opacity-50"
-            >
-              {isFetchingNextPage ? t('common.loading') : t('workouts.loadMore')}
-            </button>
-          )}
         </div>
       )}
+      <ListEnd
+        query={workoutsQuery}
+        failedText={t('workouts.loadError')}
+        moreText={t('workouts.loadMore')}
+        buttonClass="w-full py-2 text-sm text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300 disabled:opacity-50"
+        className="mt-2 justify-center"
+      />
     </div>
   )
 }

@@ -19,22 +19,34 @@ interface Options {
   rootMargin: string
 }
 
+/** What every list read page by page needs, also one that loads on with a button. */
+export function useLoadRetry(query: Omit<Pages, 'dataUpdatedAt'>) {
+  const { hasNextPage, isFetching, isFetchingNextPage, fetchNextPage, isError, isFetchNextPageError, refetch } = query
+
+  /** Reads again what failed: the next page, or else the pages already shown. */
+  const retryLoad = useCallback(() => {
+    if (isFetchNextPageError) void fetchNextPage()
+    else void refetch()
+  }, [isFetchNextPageError, fetchNextPage, refetch])
+
+  return {
+    retryLoad,
+    /**
+     * The next page is being read, or the whole list again after a failure. A refresh also
+     * counts while there is more to read, because the next page waits for it.
+     */
+    isLoadingMore: isFetchingNextPage || (isFetching && (isError || hasNextPage)),
+  }
+}
+
 /**
  * Reads the next page of a list when its end comes into view. After a failure
  * it stops until `retryLoad` was called. Put `sentinelRef` on an element at the
  * end of the list; it may come and go with the rows.
  */
 export function useInfiniteScroll(query: Pages, { enabled = true, rootMargin }: Options) {
-  const {
-    hasNextPage,
-    isFetching,
-    isFetchingNextPage,
-    fetchNextPage,
-    isError,
-    isFetchNextPageError,
-    refetch,
-    dataUpdatedAt,
-  } = query
+  const { hasNextPage, isFetching, fetchNextPage, isError, dataUpdatedAt } = query
+  const { retryLoad, isLoadingMore } = useLoadRetry(query)
   const [sentinel, sentinelRef] = useState<HTMLElement | null>(null)
 
   useEffect(() => {
@@ -57,19 +69,9 @@ export function useInfiniteScroll(query: Pages, { enabled = true, rootMargin }: 
     // dataUpdatedAt tells then that the end has to be looked at again.
   }, [enabled, rootMargin, sentinel, isError, hasNextPage, isFetching, fetchNextPage, dataUpdatedAt])
 
-  /** Reads again what failed: the next page, or else the pages already shown. */
-  const retryLoad = useCallback(() => {
-    if (isFetchNextPageError) void fetchNextPage()
-    else void refetch()
-  }, [isFetchNextPageError, fetchNextPage, refetch])
-
   return {
     sentinelRef,
     retryLoad,
-    /**
-     * The end of the list is being read, or the whole list again after a failure. A refresh also
-     * counts while there is more to read, because the next page waits for it.
-     */
-    isLoadingMore: isFetchingNextPage || (isFetching && (isError || hasNextPage)),
+    isLoadingMore,
   }
 }

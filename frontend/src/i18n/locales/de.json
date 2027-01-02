@@ -5815,7 +5815,7 @@
     "sortByAdded": "Hinzugefügt",
     "emptyTitle": "Noch keine Fotos vorhanden",
     "emptyDescription": "Fotos können beim Bearbeiten einer Aktivität hochgeladen werden.",
-    "loading": "Lädt…",
+    "loadError": "Fotos konnten nicht geladen werden.",
     "loadMore": "Mehr laden",
     "today": "Heute",
     "yesterday": "Gestern",
@@ -14564,6 +14564,7 @@
     "untitled": "Unbenanntes Workout",
     "steps": "{{count}} Schritte",
     "loadMore": "Weitere laden",
+    "loadError": "Workouts konnten nicht geladen werden.",
     "title": "Workouts",
     "completedCount": "{{count}}× absolviert"
   },
