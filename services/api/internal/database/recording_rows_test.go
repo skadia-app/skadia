@@ -8,10 +8,44 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
+
+// The heartbeats of a recording can be stored with the rights of its account, which
+// do not allow COPY, and not for an activity of another one.
+func TestHeartbeatsWithTheRightsOfTheAccount(t *testing.T) {
+	fixture, user := activitiesParentTestDB(t)
+	_, other := activitiesParentTestDB(t)
+	start := time.Date(2031, 3, 4, 8, 0, 0, 0, time.UTC)
+	data := &model.ActivityData{SportType: "cycling", StartedAt: start, EndedAt: start.Add(time.Minute), ElapsedTimeS: 60, RRIntervals: []uint16{800, 900, 850}}
+	activity, err := fixture.InsertActivity(t.Context(), user, &model.ActivityData{SportType: "cycling", StartedAt: start, EndedAt: start.Add(time.Minute), ElapsedTimeS: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, accounts := strict.OpenProbe(t, dbaccount.Strict, map[string]uint64{"permission denied": 1})
+	db := &DB{Pool: pool, Accounts: accounts}
+	stored := func() (n int) {
+		t.Helper()
+		if err := fixture.Pool.QueryRow(t.Context(), `SELECT count(*) FROM activity_rr_intervals WHERE activity_id = $1`, activity.ID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	err = pgx.BeginFunc(dbaccount.As(t.Context(), other), pool, func(tx pgx.Tx) error {
+		return copyRRIntervalsTx(t.Context(), tx, activity.ID, data.RRIntervals)
+	})
+	if pg, ok := errors.AsType[*pgconn.PgError](err); !ok || pg.Code != "42501" || stored() != 0 {
+		t.Errorf("activity of another account: %v, %d heartbeats", err, stored())
+	}
+	if _, err := db.ReplaceRecordingRows(dbaccount.As(t.Context(), user), user, activity.ID, data, data, AllRecordingRows()); err != nil || stored() != 3 {
+		t.Errorf("own activity: %v, %d heartbeats", err, stored())
+	}
+}
 
 func TestRecordingRowsSingleConnectionAndOwner(t *testing.T) {
 	fixture, user := activitiesParentTestDB(t)

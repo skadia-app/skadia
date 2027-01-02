@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -75,13 +76,19 @@ func dayReadings(userID string, day time.Time, columns []readingColumn, value st
 	if len(rows) == 0 {
 		return nil, nil
 	}
-	atColumn, valueColumn, ok := findReadingColumns(columns, value)
-	if !ok {
-		return nil, errors.New("readings without a description")
-	}
 	// The day of the account in any zone.
 	const maxZoneOffset = 14 * time.Hour
 	from, to := day.Add(-maxZoneOffset), day.Add(24*time.Hour+maxZoneOffset)
+	ofDay := func(at time.Time) bool { return !at.Before(from) && at.Before(to) }
+
+	atColumn, valueColumn, ok := findReadingColumns(columns, value)
+	if !ok {
+		// Garmin lists the times of a day without readings and describes nothing.
+		if !slices.ContainsFunc(rows, func(row []json.RawMessage) bool { return !onlyTime(row, ofDay) }) {
+			return nil, nil
+		}
+		return nil, errors.New("readings without a description")
+	}
 
 	samples := samplesByTime{}
 	unreadable := false
@@ -96,7 +103,7 @@ func dayReadings(userID string, day time.Time, columns []readingColumn, value st
 			continue
 		}
 		sample := model.MonitoringSample{UserID: userID, TS: time.UnixMilli(int64(*at)).UTC()}
-		if sample.TS.Before(from) || !sample.TS.Before(to) {
+		if !ofDay(sample.TS) {
 			unreadable = true
 			continue
 		}
@@ -109,6 +116,21 @@ func dayReadings(userID string, day time.Time, columns []readingColumn, value st
 		return nil, errors.New("no readable time or value")
 	}
 	return samples.sorted(), nil
+}
+
+// onlyTime tells whether a row holds a time of the day and nothing else.
+func onlyTime(row []json.RawMessage, ofDay func(time.Time) bool) bool {
+	times := 0
+	for column := range row {
+		v, ok := readingNumber(row, column)
+		if !ok || v != nil && !ofDay(time.UnixMilli(int64(*v))) {
+			return false
+		}
+		if v != nil {
+			times++
+		}
+	}
+	return times == 1
 }
 
 // findReadingColumns finds the time and the value whose key contains the given
