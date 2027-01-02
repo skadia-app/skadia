@@ -17,7 +17,7 @@ import pytest
 import main
 import nats_consumer
 from api import speech as speech_api
-from models import model_process, speech_model, speech_process
+from models import model_files, model_process, speech_model, speech_process
 from models.model_files import ModelFiles
 from models.speech_cut import EDGE, FORCED, FORCED_FROM, KEEP, RATE, Segment, choose_cut, halves, spoken_part
 from models.speech_process import SpeechError, SpeechProcess, Transcript
@@ -376,13 +376,25 @@ async def test_wrong_words_rule_out_the_card_for_this_model_only(dictation):
     assert driver.starts == ["card", "cpu", "card", "cpu"]
 
 
-async def test_a_card_without_the_recording_is_not_used(dictation, tmp_path):
+async def test_a_card_without_the_recording_is_not_used(dictation, tmp_path, monkeypatch):
     speech, driver = dictation
+    asked = []
+
+    async def install(self):
+        asked.append(self)
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr(ModelFiles, "_install", install)
+    monkeypatch.setattr(model_files, "POLL_SECONDS", 0.01)
     audio = (tmp_path / "check.wav").read_bytes()
     (tmp_path / "check.wav").unlink()
     speech.recording.ready.clear()
     assert " cpu " in (await speech.transcribe("nano", WORD, "de", False, present)).text
     assert (await speech.state("nano"))["runs_on"] == {"state": "cpu", "reason": "recording"}
+    async with asyncio.timeout(5):
+        while not asked:
+            await asyncio.sleep(0.01)
+    assert asked == [speech.recording]
     (tmp_path / "check.wav").write_bytes(audio)
     async with asyncio.timeout(5):
         while (await speech.state("nano"))["runs_on"].get("reason") == "recording":

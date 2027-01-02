@@ -263,7 +263,8 @@ class SpeechProcess(ModelProcess):
     ) -> Transcript:
         """Recognize the finished part. Without audio, only get the model ready."""
         if self.device:
-            self.recording.check()
+            # Missing if the card was set up after the download of the model.
+            self.recording.request()
         for files in self._sets(model):
             files.check()
             if not files.ready.is_set() or not await files.available():
