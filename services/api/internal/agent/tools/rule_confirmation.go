@@ -22,6 +22,9 @@ type ruleConfirmationPreview struct {
 	Changes          *[]ruleChange               `json:"changes,omitempty"`
 	Filter           *ruleApplyFilter            `json:"filter,omitempty"`
 	ActivityCount    *int                        `json:"activity_count,omitempty"`
+	// ReachesOlder says that storing the rule changes older activities, which
+	// apply_retroactively does not say for a system rule.
+	ReachesOlder bool `json:"reaches_older_activities,omitempty"`
 }
 
 type ruleChange struct {

@@ -173,6 +173,9 @@ type openPendingCheck func(context.Context) (check func(context.Context) error, 
 type PreparedWrite struct {
 	// Additional scopes used by the final change, including data loaded during preparation.
 	ExternalScopes []agent.ReadScope
+	// ExternalApproval says that the user has to release this change if a
+	// program outside of Skadia asked for it. The chat asks in any case.
+	ExternalApproval bool
 	// checkPending checks current state before a new or pending confirmation.
 	// Completed calls replay the result bound to their normalized arguments.
 	checkPending openPendingCheck
@@ -238,6 +241,9 @@ type Deps struct {
 	// assistant reads nothing but public data.
 	Access             agent.AccessLoader
 	CapabilityProvider func(context.Context) capabilities.Capabilities
+	// ApprovalPage returns the address at which the user approves the changes
+	// of programs, or nothing if the installation does not know its own.
+	ApprovalPage func() string
 }
 
 type RouteGoalSuggester func(ctx context.Context, userID string, req RouteGoalSuggestionRequest) (RouteGoalSuggestionResponse, error)
@@ -293,6 +299,7 @@ func RegisterAll(reg *Registry) {
 	RegisterRuleWriteTools(reg)
 	RegisterRulePreviewTools(reg)
 	reg.Register(AgentCapabilityManifestTool(reg))
+	reg.Register(GetChangeStatusTool())
 }
 
 func (r *Registry) Register(t *Tool) {
@@ -512,7 +519,7 @@ func (t *Tool) definition(access agent.AccessRef) llmwire.ToolDefinition {
 	return llmwire.ToolDefinition{
 		Name:        t.Name,
 		Description: t.descriptionFor(access),
-		InputSchema: append(json.RawMessage(nil), t.InputSchema...),
+		InputSchema: append(json.RawMessage(nil), t.inputFor(access)...),
 	}
 }
 

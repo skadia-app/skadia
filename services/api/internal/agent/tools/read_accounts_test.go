@@ -61,6 +61,7 @@ var readCases = map[string]struct{ args, has string }{
 	"query_segments":                 {`{"query":"Climb","include_efforts":false}`, `Own Climb`},
 	"dry_run_rule":                   {`{"rule_id":"$rule$"}`, `"total_activities":3`},
 	"describe_sql":                   {`{}`, `"tags"`},
+	"get_change_status":              {`{}`, `"changes":[]`},
 	"run_sql":                        {`{"sql":"SELECT name FROM tags"}`, `Own Tag`},
 	"list_routing_profiles":          {`{}`, `Own Gravel`},
 	"resolve_user_location":          {`{"query":"Tag"}`, `Own Tag`},

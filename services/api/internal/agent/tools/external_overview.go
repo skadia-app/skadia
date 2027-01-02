@@ -16,6 +16,8 @@ type AccessOverview struct {
 	Zone  string
 	// Disabled are the data areas the access may not read.
 	Disabled []agent.ReadScope
+	// Changeable are the data areas the access may change.
+	Changeable []agent.ReadScope
 }
 
 // Overview describes an access with the rights that are stored now. Without
@@ -33,5 +35,11 @@ func (g *Gateway) Overview(ctx context.Context, userID string, access agent.Acce
 	if err != nil {
 		return AccessOverview{}, err
 	}
-	return AccessOverview{Today: calendar.AccountDay(time.Now(), zone), Zone: zone, Disabled: rights.DisabledAreas()}, nil
+	overview := AccessOverview{Today: calendar.AccountDay(time.Now(), zone), Zone: zone, Disabled: rights.DisabledAreas()}
+	for _, area := range rights.ReadableAreas() {
+		if rights.CanChange(area) {
+			overview.Changeable = append(overview.Changeable, area)
+		}
+	}
+	return overview, nil
 }

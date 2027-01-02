@@ -1,7 +1,7 @@
-// Package mcpserver lets programs outside of Skadia read through the tools of
-// the assistant, over the Model Context Protocol. It translates between the
+// Package mcpserver lets programs outside of Skadia work with the tools of the
+// assistant, over the Model Context Protocol. It translates between the
 // protocol and the tool core and limits the load. Which tools exist, what an
-// access may read and what an answer says is decided by the core alone.
+// access may read or change and what an answer says is decided by the core alone.
 package mcpserver
 
 import (
@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -38,11 +39,14 @@ const (
 )
 
 // Core is the part of the tool gateway a program outside of Skadia reaches.
-// There is no way to a write in it.
+// A change names a request ID, and there is no way to approve one.
 type Core interface {
 	Overview(ctx context.Context, userID string, access agent.AccessRef) (tools.AccessOverview, error)
 	Catalog(ctx context.Context, req agent.ToolCatalogRequest) (agent.ToolCatalog, error)
 	Read(ctx context.Context, req tools.ReadRequest) (tools.ReadOutcome, error)
+	HasTool(name string) bool
+	IsChange(tool string) bool
+	Change(ctx context.Context, req tools.OperationRequest) (agent.ToolRuntimeResult, error)
 	RunsAlone(tool string) bool
 }
 
@@ -196,21 +200,83 @@ func (s *Server) list(from caller) (mcp.Result, error) {
 	}
 	result := &mcp.ListToolsResult{Cacheable: forThisAccess, Tools: []*mcp.Tool{}}
 	for _, tool := range agent.WithModelFacingSchemas(catalog).Visible {
-		if tool.Write {
-			continue
-		}
-		result.Tools = append(result.Tools, &mcp.Tool{
+		listed := &mcp.Tool{
 			Name: tool.Name, Description: tool.Definition.Description, InputSchema: tool.Definition.InputSchema,
 			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
-		})
+		}
+		if tool.Write {
+			// The request ID makes every change safe to repeat.
+			listed.Annotations = &mcp.ToolAnnotations{IdempotentHint: true, DestructiveHint: &tool.Destructive}
+			if listed.InputSchema, err = withRequestID(tool.Definition.InputSchema); err != nil {
+				return nil, fmt.Errorf("arguments of %s: %w", tool.Name, err)
+			}
+		}
+		result.Tools = append(result.Tools, listed)
 	}
 	return result, nil
+}
+
+// requestID is the argument every change has here. The tools do not know it.
+const requestID = "request_id"
+
+var requestIDSchema = json.RawMessage(`{"type":"string","pattern":"` + tools.RequestIDPattern + `",` +
+	`"description":"Your own ID for this one change, such as a UUID. Repeat an unclear call with the same ID, and use a new one for every other change."}`)
+
+// withRequestID adds the request ID to the arguments of a change.
+func withRequestID(schema json.RawMessage) (json.RawMessage, error) {
+	var out, properties map[string]json.RawMessage
+	var required []string
+	if err := json.Unmarshal(schema, &out); err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(out["properties"], &properties); err != nil {
+		return nil, err
+	}
+	if raw, ok := out["required"]; ok {
+		if err := json.Unmarshal(raw, &required); err != nil {
+			return nil, err
+		}
+	}
+	if _, taken := properties[requestID]; taken {
+		return nil, errors.New("the tool has a request_id of its own")
+	}
+	properties[requestID] = requestIDSchema
+	var err error
+	if out["properties"], err = json.Marshal(properties); err != nil {
+		return nil, err
+	}
+	if out["required"], err = json.Marshal(append([]string{requestID}, required...)); err != nil {
+		return nil, err
+	}
+	return json.Marshal(out)
+}
+
+// splitRequestID takes the request ID out of the arguments of a change. What
+// it cannot read stays as it is, for the tool to refuse.
+func splitRequestID(args json.RawMessage) (id string, rest json.RawMessage) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(args, &fields) != nil {
+		return "", args
+	}
+	if json.Unmarshal(fields[requestID], &id) != nil {
+		id = ""
+	}
+	delete(fields, requestID)
+	rest, err := json.Marshal(fields)
+	if err != nil {
+		return "", args
+	}
+	return id, rest
 }
 
 const (
 	textBusy     = "Error: the call was not run because Skadia is busy with other calls from outside. Try again later, and make fewer calls at once."
 	textTooLong  = "Error: the call took too long and was stopped. Ask for less, for example a shorter period, or try again later."
 	textInternal = "Error: the call failed in Skadia. The reason is in the log of the server."
+	// A change has its own answers. Asking for something else after an unclear
+	// one could make it twice.
+	textBusyChange = "Error: the call was not run because Skadia is busy with other calls from outside. Repeat the same call with the same request_id later."
+
 	textTooLarge = "Error: the result is too large to pass on. Narrow the question, for example with a shorter period or route, a filter or fewer entries."
 
 	// foreignTextNote stands before a result, so that a model reads it first.
@@ -218,12 +284,19 @@ const (
 )
 
 func (s *Server) call(from caller, name string, args json.RawMessage) (mcp.Result, error) {
-	outcome, err := inPlace(s, from, name, s.core.RunsAlone(name), func(ctx context.Context) (agent.ToolRuntimeResult, error) {
+	if s.core.IsChange(name) {
+		return s.change(from, name, args)
+	}
+	logged := name
+	if !s.core.HasTool(name) {
+		logged = "unknown tool"
+	}
+	outcome, err := inPlace(s, from, logged, s.core.RunsAlone(name), func(ctx context.Context) (agent.ToolRuntimeResult, error) {
 		outcome, err := s.core.Read(ctx, tools.ReadRequest{
 			UserID: from.user, Access: from.access, SessionID: from.id, ToolCallID: uuid.NewString(),
 			ToolName: name, Args: args})
 		if err != nil && outcome.Result.Outcome != agent.OutcomeBlocked {
-			slog.Warn("tool call of an external access failed", "access", from.id, "tool", name, "error", err)
+			slog.Warn("tool call of an external access failed", "access", from.id, "tool", logged, "error", loggedCause(outcome.Result, err))
 		}
 		// What may be known about the error is in the result.
 		return outcome.Result, nil
@@ -252,6 +325,58 @@ func (s *Server) call(from caller, name string, args json.RawMessage) (mcp.Resul
 		text = foreignTextNote + text
 	}
 	return toolText(text, outcome.Outcome != agent.OutcomeSucceeded), nil
+}
+
+// change answers for a change. After every failure the program must learn
+// whether something can have changed.
+func (s *Server) change(from caller, name string, args json.RawMessage) (mcp.Result, error) {
+	id, rest := splitRequestID(args)
+	outcome, err := inPlace(s, from, name, false, func(ctx context.Context) (agent.ToolRuntimeResult, error) {
+		outcome, err := s.core.Change(ctx, tools.OperationRequest{
+			UserID: from.user, Access: from.access, RequestID: id, ToolName: name, Args: rest})
+		if err != nil && outcome.Outcome != agent.OutcomeBlocked {
+			slog.Warn("change of an external access failed", "access", from.id, "tool", name, "error", loggedCause(outcome, errorKind{err}))
+		}
+		return outcome, nil
+	})
+	switch {
+	case errors.Is(err, errBusy):
+		return toolText(textBusyChange, true), nil
+	case errors.Is(err, context.Canceled):
+		return nil, err
+	case err != nil:
+		return toolText(tools.TextChangeUnknown, true), nil
+	}
+	return toolText(outcome.Summary, outcome.Outcome != agent.OutcomeSucceeded), nil
+}
+
+// loggedCause is what the log says about a failed call. The error of an
+// expected refusal repeats what the program sent, so its reason stands for it.
+func loggedCause(result agent.ToolRuntimeResult, err error) any {
+	if result.Reason != "" && result.Reason != agent.ReasonInternal {
+		return string(result.Reason)
+	}
+	return err
+}
+
+// errorKind names an error without its text, which can repeat what a change
+// was to store.
+type errorKind struct{ error }
+
+func (e errorKind) Error() string {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](e.error); ok {
+		return strings.TrimSpace("SQLSTATE " + pgErr.Code + " " + pgErr.ConstraintName)
+	}
+	for _, known := range []error{context.DeadlineExceeded, context.Canceled, tools.ErrOperationUnknown, tools.ErrOperationResultUnavailable} {
+		if errors.Is(e.error, known) {
+			return known.Error()
+		}
+	}
+	err := e.error
+	for next := errors.Unwrap(err); next != nil; next = errors.Unwrap(err) {
+		err = next
+	}
+	return fmt.Sprintf("%T", err)
 }
 
 func toolText(text string, failed bool) *mcp.CallToolResult {
@@ -294,8 +419,8 @@ func inPlace[T any](s *Server, from caller, name string, alone bool, work func(c
 		// The server would end with a panic that nobody catches here.
 		defer func() {
 			if cause := recover(); cause != nil {
-				slog.Error("a call from outside panicked", "access", from.id, "call", name, "panic", cause, "stack", string(debug.Stack()))
-				done <- outcome{err: fmt.Errorf("panic: %v", cause)}
+				slog.Error("a call from outside panicked", "access", from.id, "call", name, "panic", fmt.Sprintf("%T", cause), "stack", string(debug.Stack()))
+				done <- outcome{err: errors.New("the call panicked")}
 			}
 		}()
 		value, err := work(from.ctx)

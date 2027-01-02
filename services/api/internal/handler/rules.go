@@ -143,7 +143,7 @@ func (h *Handler) UpdateRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		if err.Error() == "this system rule is read-only" {
+		if errors.Is(err, database.ErrSystemRuleReadOnly) {
 			httputil.WriteError(w, http.StatusForbidden, "Forbidden", "this system rule is read-only", r.URL.Path)
 			return
 		}

@@ -24,6 +24,14 @@ func defaultRights(writes ...string) agent.AccessRights {
 	return agent.NewAccessRights(defaultSettings(writes...))
 }
 
+// changing are the default rights of a program outside of Skadia that may also
+// change areas.
+func changing(areas ...agent.ReadScope) agent.AccessSettings {
+	settings := defaultSettings()
+	settings.WriteScopes = areas
+	return settings
+}
+
 func accessWith(settings agent.AccessSettings) agent.AccessLoader {
 	return func(context.Context, string, agent.AccessRef) (*agent.AccessSettings, error) { return &settings, nil }
 }

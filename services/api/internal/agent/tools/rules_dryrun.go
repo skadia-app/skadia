@@ -41,7 +41,7 @@ func DryRunRuleTool() *Tool {
 		Input:               InputHelp{OnlyAnswer: "invalid rule preview arguments: check source, dates and limits"},
 		StrictArgs:          true,
 		Description:         "Test rule conditions, or a stored rule's effects if asked. Conditions: latest 50 (500 for counts). Inclusive UTC. Note local-day differences. Give scope, skips, else. No estimates. Branch +1. Pages: reset on change, never sum.",
-		ExternalDescription: "Test the conditions of a stored rule, or its effects if asked. Pass its rule_id from list_automation_rules. Conditions: latest 50 activities (500 for counts). Inclusive UTC. Note local-day differences. Give scope, skips, else. No estimates. Branch +1. Pages: reset on change, never sum.",
+		ExternalDescription: "Test the conditions of a rule, or the effects of a stored one if asked. Pass its rule_id from list_automation_rules, or a draft as rule_body. Conditions: latest 50 activities (500 for counts). Inclusive UTC. Note local-day differences. Give scope, skips, else. No estimates. Branch +1. Pages: reset on change, never sum.",
 		InputSchema:         dryRunRuleInputSchema,
 		Permission:          PermissionRead,
 		AuditMode:           AuditPreview,

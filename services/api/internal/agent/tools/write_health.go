@@ -68,9 +68,10 @@ func RecordHealthMetricTool() *Tool {
 		Impact:               impactSingle,
 		Input:                healthMetricInput,
 		Description:          "Record one health measurement. For sleep_hours use date_iso and total_minutes, optionally deep_minutes and rem_minutes (whole minutes); a night that is not stored yet also needs sleep_start_iso and sleep_end_iso, so ask the user for these times. There is one sleep per day, so a nap cannot be added. For weight_kg use date_iso and kg rounded to grams, optionally body_fat_pct (0–100%). For hrv_rmssd use recorded_at_iso with time zone and value_ms in milliseconds. Use override only on an explicit request to replace a value.",
+		ExternalDescription:  "Record one health value the user states. It takes effect at once. A value entered before can be corrected, a measured one or one the user confirmed stays. For sleep_hours use date_iso and total_minutes, optionally deep_minutes and rem_minutes (whole minutes); a night that is not stored yet also needs sleep_start_iso and sleep_end_iso. There is one sleep per day, so a nap cannot be added. For weight_kg use date_iso and kg rounded to grams, optionally body_fat_pct (0–100%). For hrv_rmssd use recorded_at_iso with time zone and value_ms in milliseconds.",
 		InputSchema:          recordHealthMetricInputSchema,
 		Permission:           PermissionWriteSafe,
-		ExternalWrite:        ExternalWritePolicy{Unavailable: "external accesses have no write grants"},
+		ExternalWrite:        ExternalWritePolicy{Mode: ExternalDirect, ServerFields: []string{"override"}},
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
@@ -254,21 +255,22 @@ func (a *recordHealthMetricArgs) normalizeWeight(day time.Time) error {
 // write attempt. writeHealth replaces the record with the full stored row.
 func (a recordHealthMetricArgs) apply(ctx context.Context, tx pgx.Tx, userID string, writer *database.DB) error {
 	source := model.ManualSource(a.Override)
+	byProgram := calledFromOutside(ctx)
 	switch a.MetricKind {
 	case "sleep_hours":
-		entry := &model.HealthSleep{UserID: userID, CalendarDate: a.DateISO, SleepStartUTC: a.asleep, SleepEndUTC: a.awake, DeepSeconds: optionalMinutesToSeconds(a.DeepMinutes), RemSeconds: optionalMinutesToSeconds(a.RemMinutes), SourceType: source}
+		entry := &model.HealthSleep{UserID: userID, CalendarDate: a.DateISO, SleepStartUTC: a.asleep, SleepEndUTC: a.awake, DeepSeconds: optionalMinutesToSeconds(a.DeepMinutes), RemSeconds: optionalMinutesToSeconds(a.RemMinutes), SourceType: source, Origin: model.HealthOrigin{ByProgram: byProgram}}
 		if writer == nil {
 			return database.CheckHealthSleepDuration(ctx, tx, entry, *a.TotalMinutes*60)
 		}
 		return writer.UpsertHealthSleepDurationTx(ctx, tx, entry, *a.TotalMinutes*60)
 	case "weight_kg":
-		entry := &model.HealthWeightEntry{UserID: userID, MeasuredAtUTC: a.at, Origin: model.HealthOrigin{DateOnly: true}, WeightG: a.grams, BodyFatPct: a.BodyFatPct, SourceType: source}
+		entry := &model.HealthWeightEntry{UserID: userID, MeasuredAtUTC: a.at, Origin: model.HealthOrigin{DateOnly: true, ByProgram: byProgram}, WeightG: a.grams, BodyFatPct: a.BodyFatPct, SourceType: source}
 		if writer == nil {
 			return database.CheckHealthWeightEntry(ctx, tx, entry)
 		}
 		return writer.UpsertHealthWeightEntryTx(ctx, tx, entry)
 	case "hrv_rmssd":
-		entry := &model.HealthHRVSnapshot{UserID: userID, MeasuredAtUTC: a.at, RmssdMS: a.ValueMS, Title: new("Manueller HRV-Eintrag"), SourceType: source}
+		entry := &model.HealthHRVSnapshot{UserID: userID, MeasuredAtUTC: a.at, RmssdMS: a.ValueMS, Title: new("Manueller HRV-Eintrag"), SourceType: source, Origin: model.HealthOrigin{ByProgram: byProgram}}
 		if writer == nil {
 			return database.CheckHealthHRVSnapshot(ctx, tx, entry)
 		}
@@ -276,6 +278,17 @@ func (a recordHealthMetricArgs) apply(ctx context.Context, tx pgx.Tx, userID str
 	default:
 		return agent.ToolInputError("metric_kind must be a listed value")
 	}
+}
+
+// healthConflictFromOutside answers a program. It cannot replace the value with
+// any other call.
+const healthConflictFromOutside = agent.ToolInputError("nothing was changed: a measured value, or one the user confirmed, is stored and stays. Only the user can replace it, in Skadia")
+
+func healthWriteError(ctx context.Context, kind string, err error) error {
+	if errors.Is(err, database.ErrHealthConflict) && calledFromOutside(ctx) {
+		return healthConflictFromOutside
+	}
+	return healthMetricError(kind, err)
 }
 
 func healthMetricError(kind string, err error) error {
@@ -333,7 +346,9 @@ func prepareRecordHealthMetric(ctx context.Context, deps *Deps, userID string, r
 			if err != nil {
 				return nil, nil, healthMetricError(a.MetricKind, err)
 			}
-			return func(ctx context.Context) error { return healthMetricError(a.MetricKind, a.apply(ctx, tx, userID, nil)) },
+			return func(ctx context.Context) error {
+					return healthWriteError(ctx, a.MetricKind, a.apply(ctx, tx, userID, nil))
+				},
 				func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }, nil
 		},
 	}, nil
@@ -352,7 +367,7 @@ func executeRecordHealthMetric(ctx context.Context, deps *WriteExecutionDeps, us
 	}
 	result := a.publicResult()
 	if err := a.apply(ctx, deps.Tx, userID, deps.DB); err != nil {
-		return nil, healthMetricError(a.MetricKind, err)
+		return nil, healthWriteError(ctx, a.MetricKind, err)
 	}
 	if a.MetricKind == "hrv_rmssd" {
 		zone, err := database.ReadAccountTimeZone(ctx, deps.Tx, userID)

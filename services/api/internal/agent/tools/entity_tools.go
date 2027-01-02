@@ -85,15 +85,16 @@ func FindGearTool() *Tool {
 
 func GetBackgroundJobStatusTool() *Tool {
 	return &Tool{
-		Name:        "get_background_job_status",
-		Group:       GroupActivities,
-		Rights:      rightsIn(agent.ScopeActivities),
-		ForeignText: ForeignTextNone,
-		Description: "Read the status of a user-owned background job by ID.",
-		InputSchema: json.RawMessage(`{"type":"object","required":["job_id"],"properties":{"job_id":{"type":"string","format":"uuid"}},"additionalProperties":false}`),
-		Permission:  PermissionRead,
-		IsUserOwned: true,
-		ExecuteRead: executeGetBackgroundJobStatus,
+		Name:                "get_background_job_status",
+		Group:               GroupActivities,
+		Rights:              rightsIn(agent.ScopeActivities),
+		ForeignText:         ForeignTextNone,
+		Description:         "Read the status of a user-owned background job by ID.",
+		ExternalDescription: "Read the status, progress and times of a background job by its job_id.",
+		InputSchema:         json.RawMessage(`{"type":"object","required":["job_id"],"properties":{"job_id":{"type":"string","format":"uuid"}},"additionalProperties":false}`),
+		Permission:          PermissionRead,
+		IsUserOwned:         true,
+		ExecuteRead:         executeGetBackgroundJobStatus,
 	}
 }
 
@@ -251,6 +252,12 @@ func executeGetBackgroundJobStatus(ctx context.Context, deps *Deps, userID strin
 	}
 	if len(rows) == 0 {
 		return map[string]any{"job_id": args.JobID, "found": false}, nil
+	}
+	if calledFromOutside(ctx) {
+		// Name, target and error can come from areas the access may not read.
+		for _, field := range []string{"job_type", "entity_id", "entity_name", "phase", "error"} {
+			delete(rows[0], field)
+		}
 	}
 	return map[string]any{"found": true, "job": rows[0]}, nil
 }

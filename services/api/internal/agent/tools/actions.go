@@ -822,6 +822,7 @@ func (e *ExecutionEnvelope) preparePayload(ctx context.Context, tool *Tool, prep
 			out.SummaryParams = prepared.SummaryParams
 			out.Preview = prepared.Preview
 			out.ExternalScopes = prepared.ExternalScopes
+			out.ExternalApproval = prepared.ExternalApproval
 			out.RequireManualConfirm = prepared.RequireManualConfirm
 			out.checkPending = prepared.checkPending
 			out.ImmediateResult = prepared.ImmediateResult

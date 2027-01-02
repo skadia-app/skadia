@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -149,6 +150,9 @@ func (e *ExecutionEnvelope) withServices(ctx context.Context, userID string) *Ex
 	}
 	bound, deps := *e, *e.Deps
 	deps.services = bindReadServices(ctx, e.Deps, userID)
+	deps.services.changes = func(requestID string) ([]OperationStatus, error) {
+		return e.OperationStatuses(ctx, userID, agent.AccessFrom(ctx), requestID)
+	}
 	bound.Deps = &deps
 	return &bound
 }

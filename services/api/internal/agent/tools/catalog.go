@@ -104,13 +104,14 @@ func (r *Registry) catalog(req agent.ToolCatalogRequest, rights agent.AccessRigh
 			continue
 		}
 		catalog.Visible = append(catalog.Visible, agent.ToolInfo{
-			Name:     name,
-			Area:     string(tool.Group),
-			Summary:  toolSummary(tool.descriptionFor(req.Access)),
-			Write:    write,
-			Preview:  preview,
-			Requires: r.RequiresClosure(name),
-			NoReplay: tool.Replay == ReplayNever,
+			Name:        name,
+			Area:        string(tool.Group),
+			Summary:     toolSummary(tool.descriptionFor(req.Access)),
+			Write:       write,
+			Destructive: tool.Permission == PermissionWriteDestructive,
+			Preview:     preview,
+			Requires:    r.RequiresClosure(name),
+			NoReplay:    tool.Replay == ReplayNever,
 			ReplayCall: func(args json.RawMessage) bool {
 				return r.mayReplay(tool, args, req.Access, rights, saved)
 			},

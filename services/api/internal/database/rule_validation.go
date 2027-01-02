@@ -39,6 +39,7 @@ var (
 	// ErrSystemRuleActionsImmutable marks an attempt to change the actions or
 	// branches of an editable system rule.
 	ErrSystemRuleActionsImmutable = errors.New("system rule actions cannot be changed")
+	ErrSystemRuleReadOnly         = errors.New("this system rule is read-only")
 )
 
 // IsInvalidRule reports whether err says that a rule itself is wrong. Any other
@@ -197,6 +198,18 @@ func enforceActiveWebhookRuleCap(ctx context.Context, q Querier, userID, exclude
 		return fmt.Errorf("%w: max %d active webhook rules per user", rules.ErrWebhookLimitExceeded, rules.MaxActiveWebhookRulesPerUser)
 	}
 	return nil
+}
+
+// CheckRuleEdit refuses an edit that the kind of the rule does not allow.
+// effective is the definition the edit leads to.
+func CheckRuleEdit(ctx context.Context, q Querier, userID string, current model.AutomationRule, update *model.AutomationRuleUpdate, effective rules.SportTaxonomyRuleJSON) error {
+	if IsReadonlySyncRule(current) {
+		return ErrSystemRuleReadOnly
+	}
+	if !current.IsSystem {
+		return nil
+	}
+	return guardSystemRuleActions(ctx, q, userID, current.SystemType, update, current.Actions, current.Branches, effective)
 }
 
 // guardSystemRuleActions enforces the edit contract of editable system rules:

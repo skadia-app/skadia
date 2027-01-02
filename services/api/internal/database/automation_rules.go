@@ -211,10 +211,10 @@ func (db *DB) updateRuleOn(ctx context.Context, tx pgx.Tx, id string, userID str
 	if update.ExpectedVersion != nil && *update.ExpectedVersion != current.Version {
 		return current, ErrRuleVersionMismatch
 	}
-	currentIsActive, isSystem, sysType := current.IsActive, current.IsSystem, current.SystemType
+	currentIsActive := current.IsActive
 	currentConditions, currentConditionGroups, currentActions, currentBranches := current.Conditions, current.ConditionGroups, current.Actions, current.Branches
-	if isReadonlySyncRuleType(sysType) {
-		return nil, fmt.Errorf("this system rule is read-only")
+	if IsReadonlySyncRule(*current) {
+		return nil, ErrSystemRuleReadOnly
 	}
 	patch := *update
 	if err := rules.RewriteSportTaxonomyUpdate(&patch, current.ConditionsLogic); err != nil {
@@ -246,10 +246,8 @@ func (db *DB) updateRuleOn(ctx context.Context, tx pgx.Tx, id string, userID str
 			effective.Branches = nil
 		}
 	}
-	if isSystem {
-		if err := guardSystemRuleActions(ctx, q, userID, sysType, update, currentActions, currentBranches, effective); err != nil {
-			return nil, err
-		}
+	if err := CheckRuleEdit(ctx, q, userID, *current, update, effective); err != nil {
+		return nil, err
 	}
 	if update.RequiresValidation() {
 		if err := validateSportTaxonomyRuleJSON(effective); err != nil {

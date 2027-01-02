@@ -80,6 +80,13 @@ const (
 	Enriched  Occasion = "on_enrichment_complete"
 )
 
+// ReachesOlderActivities reports whether a rule also applies by itself to
+// activities from before it was created. System rules always do, whatever
+// their setting says.
+func ReachesOlderActivities(rule model.AutomationRule) bool {
+	return rule.IsSystem || rule.ApplyRetroactive
+}
+
 func CanApplyManually(r model.AutomationRule) bool {
 	return shouldEvaluateRule(r, string(Manual))
 }
@@ -158,7 +165,7 @@ func (ac applyContext) eligible(rule model.AutomationRule, created time.Time) bo
 	if !shouldEvaluateRule(rule, ac.trigger) {
 		return false
 	}
-	if ac.byUser() || rule.IsSystem || rule.ApplyRetroactive {
+	if ac.byUser() || ReachesOlderActivities(rule) {
 		return true
 	}
 	return !created.IsZero() && !rule.CreatedAt.IsZero() && !created.Before(rule.CreatedAt)

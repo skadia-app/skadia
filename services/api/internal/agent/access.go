@@ -68,6 +68,9 @@ type AccessSettings struct {
 	ReadScopes        []ReadScope
 	WriteEnabled      bool
 	AllowedWriteTools []string
+	// WriteScopes are the areas a program outside of Skadia may change. The
+	// assistant is granted single tools instead.
+	WriteScopes []ReadScope
 }
 
 // DefaultAccessSettings apply to an access without stored rights: reading
@@ -135,6 +138,7 @@ type AccessRights struct {
 	read         map[ReadScope]bool
 	writeEnabled bool
 	writeTools   map[string]bool
+	change       map[ReadScope]bool
 }
 
 // NewAccessRights returns the rights that follow from stored settings.
@@ -145,6 +149,10 @@ func NewAccessRights(settings AccessSettings) AccessRights {
 		read:         map[ReadScope]bool{},
 		writeEnabled: settings.WriteEnabled,
 		writeTools:   map[string]bool{},
+		change:       map[ReadScope]bool{},
+	}
+	for _, scope := range settings.WriteScopes {
+		rights.change[scope] = true
 	}
 	for _, scope := range settings.ReadScopes {
 		rights.read[scope] = true
@@ -181,6 +189,12 @@ func (r AccessRights) CanRead(scope ReadScope) bool {
 // CanWrite reports whether the user enabled a write tool.
 func (r AccessRights) CanWrite(tool string) bool {
 	return r.writeEnabled && r.writeTools[tool]
+}
+
+// CanChange reports whether a program outside of Skadia may change an area. It
+// has to be able to read it.
+func (r AccessRights) CanChange(area ReadScope) bool {
+	return !r.Unavailable() && r.change[area] && r.CanRead(area)
 }
 
 // Without returns the rights with one scope taken away.
@@ -290,12 +304,17 @@ type AccessDeniedError struct {
 	// WriteDisabled says that the user did not enable this write tool, or
 	// one it depends on.
 	WriteDisabled bool
+	// ChangeArea is the area a program outside of Skadia would have to be
+	// allowed to change. Without one the change does not exist for it.
+	ChangeArea ReadScope
 }
 
 func (e *AccessDeniedError) Error() string {
 	switch {
 	case e.Reason == ToolUnavailableRights:
 		return fmt.Sprintf("the user's rights could not be loaded for tool: %s", e.Tool)
+	case e.ChangeArea != "":
+		return fmt.Sprintf("tool %s changes an area that is closed to it: %s", e.Tool, e.ChangeArea)
 	case e.WriteDisabled:
 		return fmt.Sprintf("write tool is not allowed: %s", e.Tool)
 	case len(e.Areas) == 0:
@@ -314,6 +333,12 @@ func (e *AccessDeniedError) explain(access AccessRef) (ToolReason, string) {
 		return ReasonRightsUnavailable, "Error: the call was not run because the user's settings could not be loaded. This is a temporary problem; suggest to try again later."
 	case e.Reason == ToolUnavailableRights:
 		return ReasonRightsUnavailable, "Error: the call was not run because the rights of this access could not be loaded. If trying again later does not help, the user can check in Skadia whether the access still exists."
+	case e.ChangeArea != "" && !assistant:
+		text := "Error: nothing was changed, because this access may not change this area: " + string(e.ChangeArea) + "."
+		if len(e.Areas) > 0 {
+			text += " It also needs to read: " + joinScopes(e.Areas) + "."
+		}
+		return ReasonAreaDisabled, text + " The user can allow it in Skadia in the settings of this access."
 	case e.WriteDisabled && !assistant:
 		// First, so that nobody opens an area for a change that stays closed.
 		return ReasonToolUnavailable, "Error: the call was not run because this access cannot make this change. Trying again does not help."
@@ -380,7 +405,8 @@ func assistantSettings(ctx context.Context, db *database.DB, userID string) (*Ac
 	return &settings, nil
 }
 
-// externalSettings never grants a write: an external access has no such rights.
+// externalSettings never grants the write tools of the assistant: an external
+// access has areas it may change instead.
 func externalSettings(ctx context.Context, db *database.DB, userID, id string) (*AccessSettings, error) {
 	if uuid.Validate(id) != nil {
 		return nil, database.ErrAccessNotFound
@@ -395,7 +421,7 @@ func externalSettings(ctx context.Context, db *database.DB, userID, id string) (
 	if err != nil {
 		return nil, err
 	}
-	return &AccessSettings{ReadScopes: storedScopes(stored.ReadScopes)}, nil
+	return &AccessSettings{ReadScopes: storedScopes(stored.ReadScopes), WriteScopes: storedScopes(stored.WriteScopes)}, nil
 }
 
 func storedScopes(names []string) []ReadScope {
@@ -404,6 +430,17 @@ func storedScopes(names []string) []ReadScope {
 		scopes[i] = ReadScope(name)
 	}
 	return scopes
+}
+
+// ExternalWriteInfo describes a change a program outside of Skadia can make.
+type ExternalWriteInfo struct {
+	Name string
+	// Area is the one the user lets the program change.
+	Area ReadScope
+	// RequiresAreas are all areas that must be readable, in display order.
+	RequiresAreas        []ReadScope
+	Approval             string
+	RequiredCapabilities []string
 }
 
 // WriteToolInfo describes a write tool for the settings of an access.

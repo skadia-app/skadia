@@ -80,7 +80,7 @@ func (r *Registry) decide(name string, q decision) *refusal {
 	}
 	// An external access without the change learns that before anything else,
 	// or it would correct arguments or wait for a service for nothing.
-	if !q.listing && q.access.IsExternal() && tool.Permission != PermissionRead && !q.rights.CanWrite(name) {
+	if !q.listing && q.access.IsExternal() && tool.Permission != PermissionRead && !tool.mayChange(q.access, q.rights) {
 		denied := r.checkRights(tool, q)
 		return &refusal{denied.Reason, denied}
 	}
@@ -97,11 +97,11 @@ func (r *Registry) decide(name string, q decision) *refusal {
 	// Invalid arguments keep their own error: a wrong value must not read
 	// like a switched-off area.
 	if !q.listing {
-		schema := tool.InputSchema
+		schema := tool.inputFor(q.access)
 		if q.schema != nil {
 			schema = q.schema
 		}
-		if err := validateArgs(tool.Name, tool.Input, schema, q.args); err != nil {
+		if err := validateArgs(tool.Name, tool.inputHelpFor(q.access), schema, q.args); err != nil {
 			return &refusal{"", err}
 		}
 	}
@@ -135,16 +135,20 @@ func (r *Registry) checkRights(tool *Tool, q decision) *agent.AccessDeniedError 
 	denied := &agent.AccessDeniedError{Tool: tool.Name, Reason: agent.ToolUnavailableDisabledByUser}
 	allowed := true
 	check := func(t *Tool, args json.RawMessage, listing bool) {
-		if t.Permission != PermissionRead && !q.rights.CanWrite(t.Name) {
+		if t.Permission != PermissionRead && !t.mayChange(q.access, q.rights) {
 			denied.WriteDisabled = true
+			if q.access.IsExternal() && t == tool {
+				denied.ChangeArea = t.externalArea()
+			}
 			allowed = false
 		}
 		missing, ok := t.Rights.missing(q.rights, args, listing)
-		if ok {
+		unread := t.unreadOutside(q)
+		if ok && len(unread) == 0 {
 			return
 		}
 		allowed = false
-		for _, area := range missing {
+		for _, area := range slices.Concat(unread, missing) {
 			if !slices.Contains(denied.Areas, area) {
 				denied.Areas = append(denied.Areas, area)
 			}
@@ -165,6 +169,18 @@ func (r *Registry) checkRights(tool *Tool, q decision) *agent.AccessDeniedError 
 		denied.Reason = agent.ToolUnavailableRights
 	}
 	return denied
+}
+
+// unreadOutside returns the areas that only a program has to be able to read.
+func (t *Tool) unreadOutside(q decision) (areas []agent.ReadScope) {
+	if q.access.IsExternal() {
+		for _, area := range t.ExternalWrite.ReadAreas {
+			if !q.rights.CanRead(area) {
+				areas = append(areas, area)
+			}
+		}
+	}
+	return areas
 }
 
 // mayReplay reports whether an earlier call with these arguments would be
