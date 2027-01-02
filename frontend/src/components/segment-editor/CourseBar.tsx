@@ -53,7 +53,7 @@ function Selection({ draft }: Pick<Props, 'draft'>) {
 
 function CourseTools({ draft, request }: Pick<Props, 'draft' | 'request'>) {
   const { t } = useTranslation()
-  const { history, range, line, begin, extending, setExtending } = draft
+  const { history, range, partSelected, begin, extending, setExtending } = draft
   const id = request.baseline.source_activity_id
   if (typeof extending === 'string')
     return (
@@ -94,11 +94,7 @@ function CourseTools({ draft, request }: Pick<Props, 'draft' | 'request'>) {
         redoText={t('segmentEditor.draw.redo')}
       />
       <BarButton label={t('segmentEditor.course.redraw')} onClick={() => begin('redraw')} disabled={empty} />
-      <BarButton
-        label={t('segmentEditor.course.trim')}
-        onClick={draft.trim}
-        disabled={empty || (range[0] === 0 && range[1] === line.lengthM)}
-      />
+      <BarButton label={t('segmentEditor.course.trim')} onClick={draft.trim} disabled={empty || !partSelected} />
       <BarButton label={t('segmentEditor.course.extend')} onClick={() => setExtending(true)} />
       <BarButton label={t('segmentEditor.ride.take')} onClick={draft.ride.start} />
     </>
