@@ -2,34 +2,12 @@ package handler
 
 import (
 	"bytes"
-	"compress/gzip"
 	"fmt"
-	"io"
 	"strings"
 
-	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/storedfile"
 )
-
-// decompressGzip decompresses gzip data with bomb protection.
-// maxDecompressed limits output size to prevent decompression bombs.
-func decompressGzip(data []byte, maxDecompressed int64) ([]byte, error) {
-	r, err := gzip.NewReader(bytes.NewReader(data))
-	if err != nil {
-		return nil, fmt.Errorf("gzip: open reader: %w", err)
-	}
-	defer r.Close()
-	lr := &io.LimitedReader{R: r, N: maxDecompressed + 1}
-	out, err := io.ReadAll(lr)
-	if err != nil {
-		return nil, fmt.Errorf("gzip: decompress: %w", err)
-	}
-	if lr.N == 0 {
-		return nil, importdiag.ErrFileTooLarge
-	}
-	return out, nil
-}
 
 // maxUnpackedSize lets a packed file unpack to the size the import path accepts
 // for a plain file, because XML tracks often shrink to less than a tenth. Larger
@@ -45,7 +23,7 @@ func maxUnpackedSize(packedSize, maxSize int64) int64 {
 func detectFormatAndDecompress(raw []byte, filename string, packed bool, maxSize int64) ([]byte, string, error) {
 	if packed && (bytes.HasPrefix(raw, []byte{0x1f, 0x8b}) || importutil.DetectFormat(raw, "") == "") {
 		var err error
-		raw, err = decompressGzip(raw, maxUnpackedSize(int64(len(raw)), maxSize))
+		raw, err = importutil.DecompressGzip(raw, maxUnpackedSize(int64(len(raw)), maxSize))
 		if err != nil {
 			return nil, "", fmt.Errorf("decompress .gz: %w", err)
 		}
