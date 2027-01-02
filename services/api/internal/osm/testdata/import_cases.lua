@@ -86,6 +86,8 @@ for _, highway in ipairs({'path', 'via_ferrata'}) do
         check_road({highway=highway, oneway=yes, ['oneway:bicycle']=no},
                    {oneway=true, oneway_bicycle=false, oneway_reverse=false})
         check_road({highway=highway, oneway=no}, {oneway=false, oneway_bicycle=false})
+        local row = check_road({highway=highway, motorroad=yes}, {})
+        assert(row.tags.motorroad == 'yes')
     end
     check_road({highway=highway, oneway='reverse'}, {oneway=false, oneway_bicycle=true, oneway_reverse=true})
     check_road({highway=highway, access='private', foot='yes', bicycle='no', horse='no'},
@@ -97,6 +99,14 @@ check_road({highway='path', bridge='viaduct'}, {bridge=true, tunnel=false})
 check_road({highway='path', tunnel='building_passage'}, {bridge=false, tunnel=true})
 for _, no in ipairs({'no', 'false', '0'}) do
     check_road({highway='path', bridge=no, tunnel=no}, {bridge=false, tunnel=false})
+end
+
+-- The routing tiles read these tags by name.
+for _, key in ipairs({'motorroad'}) do
+    for _, highway in ipairs({'path', 'via_ferrata'}) do
+        local row = check_road({highway=highway, [key]='value'}, {highway=highway})
+        assert(row.tags[key] == 'value', key .. ' is lost')
+    end
 end
 
 -- Derive the inputs from the importer, never from the filter. Probe every

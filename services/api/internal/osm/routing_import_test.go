@@ -93,6 +93,18 @@ func importScenes() []scene {
 				}
 			},
 		},
+		{
+			// The detour is three times as long.
+			name: "road for motor traffic only",
+			ways: []sceneWay{
+				{"highway=tertiary,surface=asphalt,motorroad=yes,sidewalk=both,bicycle=yes,foot=yes", []place{{300, 0}, direct, {700, 0}}},
+				{"highway=cycleway", []place{west, {300, 0}, {300, 400}, far, {700, 400}, {700, 0}, east}},
+			},
+			trips: []trip{
+				{"trekking", west, east, far, direct},
+				{"hiking", west, east, far, direct},
+			},
+		},
 	}
 }
 

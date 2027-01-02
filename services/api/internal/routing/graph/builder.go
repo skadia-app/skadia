@@ -305,7 +305,8 @@ const waysQuery = `
 		COALESCE(trail_visibility, ''),
 		COALESCE(width, ''),
 		COALESCE(incline, ''),
-		COALESCE(sidewalk, '')
+		COALESCE(sidewalk, ''),
+		NULLIF(tags - '{name:de,name:en,alt_name,description}'::text[], '{}')
 	FROM osm_ways
 	WHERE highway != 'construction'`
 
@@ -482,6 +483,7 @@ func StreamTopology(ctx context.Context, pool *pgxpool.Pool, totalWays int64,
 		var cyclerouteNetwork, hikerouteNetwork string
 		var mtbScaleUphill, viaFerrataScale, trailVisibility string
 		var width, incline, sidewalk string
+		var details wayDetails
 
 		err := rows2.Scan(
 			&osmID, &geomWKB,
@@ -496,6 +498,7 @@ func StreamTopology(ctx context.Context, pool *pgxpool.Pool, totalWays int64,
 			&cyclerouteNetwork, &hikerouteNetwork,
 			&mtbScaleUphill, &viaFerrataScale, &trailVisibility,
 			&width, &incline, &sidewalk,
+			&details,
 		)
 		if err != nil {
 			rows2.Close()
@@ -518,6 +521,7 @@ func StreamTopology(ctx context.Context, pool *pgxpool.Pool, totalWays int64,
 			Segregated: segregated, BicycleRoad: bicycleRoad,
 			MtbRoute: mtbRoutes[osmID],
 		}
+		tags.applyDetails(details)
 		var coords []Coord
 		if geomRaw2, err2 := wkb.Unmarshal(geomWKB); err2 == nil {
 			if ls2, ok2 := geomRaw2.(orb.LineString); ok2 {

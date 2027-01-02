@@ -312,6 +312,16 @@ local tag_keys = {
     },
 }
 
+-- Kept for every way one can travel on. The routing tile build decides what
+-- these tags mean (wayDetails in routing/graph/osm_details.go).
+for _, keys in ipairs({tag_keys.way, tag_keys.via_ferrata}) do
+    for _, key in ipairs({
+        'motorroad',
+    }) do
+        table.insert(keys, key)
+    end
+end
+
 -- ============================================================
 -- Helper functions
 -- ============================================================
@@ -363,7 +373,7 @@ local routable_highways = {
 local ring_junctions = {roundabout=true, circular=true}
 
 -- Other spellings of yes and no and of a one-way against the line.
-local switch_keys = {'oneway', 'oneway:bicycle', 'bridge', 'tunnel'}
+local switch_keys = {'oneway', 'oneway:bicycle', 'motorroad', 'bridge', 'tunnel'}
 local switch_values = {['true']='yes', ['1']='yes', ['false']='no', ['0']='no', reverse='-1'}
 
 local function normalize_switches(tags)
