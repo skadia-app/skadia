@@ -186,6 +186,7 @@ const COUNTS_ACTIVITIES: Record<string, string[]> = {
 
 /** Roots that neither a value change nor a change of what counts touches, grouped by the reason. */
 const UNAFFECTED: Record<string, string[]> = {
+  'counts trips by what others may see, read anew each time the view opens': ['shared-map-summary'],
   'background job and notification state': [
     'active-jobs',
     'notifications',

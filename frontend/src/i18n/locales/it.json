@@ -1191,7 +1191,26 @@
       "terraIncognita": "La nebbia avanza"
     },
     "terraIncognitaDiscovered": "{{area}} km² scoperti",
+    "sharedView": {
+      "own": "La mia heatmap",
+      "title": "Cosa vedono gli altri",
+      "count_one": "Cosa vedono gli altri: {{shared}} su {{total}} uscita",
+      "count_other": "Cosa vedono gli altri: {{shared}} su {{total}} uscite",
+      "filteredOut": "I tuoi filtri escludono tutte le uscite.",
+      "noTrips": "Sulla tua mappa non ci sono ancora uscite.",
+      "failed": "Non è stato possibile stabilire cosa vedono gli altri.",
+      "incomplete": "La mappa non è caricata completamente.",
+      "blockedBy": "Cosa vedono gli altri: possibile solo dopo aver chiuso “{{tool}}”.",
+      "blocked": "Cosa vedono gli altri: possibile solo dopo aver chiuso lo strumento aperto.",
+      "notReady": "La mappa non è ancora pronta.",
+      "stateOwn": "La mia heatmap, prima di due viste",
+      "stateShared": "Cosa vedono gli altri, seconda di due viste",
+      "switch": "Fai di nuovo clic per passare dalla tua heatmap a ciò che vedono gli altri",
+      "filters": "I filtri della tua mappa valgono anche qui. Puoi modificarli nella tua vista."
+    },
     "viewModes": {
+      "label": "Vista",
+      "heatmapShared": "Heatmap: cosa vedono gli altri",
       "off": "Disattivato",
       "tracks": "Tracce",
       "heatmap": "Heatmap",

@@ -14,14 +14,18 @@ const at = (ref: { current: HTMLDivElement | null }, left: number, right: number
 }
 
 function Layout() {
-  const { baseStylesFullRowRef, collapsedRowRef, viewModeGroupRef, baseStylesCollapsed, viewModesRaised } =
+  const { baseStylesFullRowRef, collapsedRowRef, viewModeGroupRef, baseStylesCollapsed, viewModesCollapsed } =
     useMapLayout()
   return (
     <>
       <div ref={at(baseStylesFullRowRef, 16, place.fullRow)} />
-      {baseStylesCollapsed && <div ref={at(collapsedRowRef, 16, place.collapsedRow)} />}
+      {baseStylesCollapsed && (
+        <div>
+          <div ref={at(collapsedRowRef, 16, place.collapsedRow)} />
+        </div>
+      )}
       <div ref={at(viewModeGroupRef, place.viewModes, place.viewModes + 220)} />
-      <output>{viewModesRaised ? 'raised' : 'in one row'}</output>
+      <output>{viewModesCollapsed ? 'menu' : 'in one row'}</output>
     </>
   )
 }
@@ -144,8 +148,8 @@ describe('useMapLayout', () => {
     expect(change(1000, 615)).toBe('full')
   })
 
-  it('raises the view modes only where they would cover the layer buttons', () => {
-    expect(layout({ viewModes: 38, fullRow: 140, collapsedRow: 160 })).toBe('raised')
+  it('turns the view modes into a menu only where they would cover the layer buttons', () => {
+    expect(layout({ viewModes: 38, fullRow: 140, collapsedRow: 160 })).toBe('menu')
   })
   it('keeps one row where the collapsed buttons fit', () => {
     expect(layout({ viewModes: 230, fullRow: 400, collapsedRow: 160 })).toBe('in one row')
@@ -154,10 +158,10 @@ describe('useMapLayout', () => {
     expect(layout({ viewModes: 540, fullRow: 400, collapsedRow: 160 })).toBe('in one row')
   })
 
-  it('reserves both rows of wrapped view buttons above the layer picker', () => {
+  it('reserves only the row of the layers while the view modes are a menu in it', () => {
     const { container } = render(<ReadoutLayout legendLeft={920} wrapped />)
     act(() => vi.advanceTimersToNextFrame())
-    expect((container.firstElementChild as HTMLElement).style.getPropertyValue('--map-picker-height')).toBe('86px')
+    expect((container.firstElementChild as HTMLElement).style.getPropertyValue('--map-picker-height')).toBe('28px')
   })
 
   it('drops the coordinates before the scale as the room between controls shrinks', () => {

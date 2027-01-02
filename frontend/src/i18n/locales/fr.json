@@ -1191,7 +1191,26 @@
       "terraIncognita": "Le brouillard arrive"
     },
     "terraIncognitaDiscovered": "{{area}} km² découverts",
+    "sharedView": {
+      "own": "Ma heatmap",
+      "title": "Ce que voient les autres",
+      "count_one": "Ce que voient les autres : {{shared}} sur {{total}} sortie",
+      "count_other": "Ce que voient les autres : {{shared}} sur {{total}} sorties",
+      "filteredOut": "Tes filtres excluent toutes les sorties.",
+      "noTrips": "Il n'y a pas encore de sorties sur ta carte.",
+      "failed": "Impossible de déterminer ce que voient les autres.",
+      "incomplete": "La carte n'est pas entièrement chargée.",
+      "blockedBy": "Ce que voient les autres : possible seulement une fois « {{tool}} » fermé.",
+      "blocked": "Ce que voient les autres : possible seulement une fois l'outil ouvert fermé.",
+      "notReady": "La carte n'est pas encore prête.",
+      "stateOwn": "Ma heatmap, première vue sur deux",
+      "stateShared": "Ce que voient les autres, deuxième vue sur deux",
+      "switch": "Clique encore une fois pour passer de ta heatmap à ce que voient les autres",
+      "filters": "Les filtres de ta carte s’appliquent aussi ici. Tu peux les modifier dans ta propre vue."
+    },
     "viewModes": {
+      "label": "Vue",
+      "heatmapShared": "Heatmap : ce que voient les autres",
       "off": "Désactivé",
       "tracks": "Tracks",
       "heatmap": "Heatmap",

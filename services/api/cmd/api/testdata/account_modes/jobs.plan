@@ -3,6 +3,9 @@
 send b POST /api/v1/activities/upload 201 his=activity.id owner=b -- @gpx 2026-11-03T08:30
 send a PATCH /api/v1/activities/$act$ 200 owner=a foreign=404 -- {"visibility":"public"}
 send b PATCH /api/v1/activities/$his$ 200 owner=b foreign=404 -- {"visibility":"public"}
+# The own map as others may see it. Both trips are public, and each account gets only its own.
+read a GET /api/v1/shared-map/summary 200 has="shared":1
+read a GET /api/v1/shared-map/tiles/0/0/0 200 has=application/x-protobuf
 rows a upkeep.sql
 send a POST /api/v1/activities/re-enrich 202 owner=each foreign=200 -- {"modules":["surfaces"],"ids":["$act$"]}
 job a activity_re_enrich changes=a:activity_enrichments

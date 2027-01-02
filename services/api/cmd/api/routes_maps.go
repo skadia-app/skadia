@@ -35,6 +35,12 @@ func mountMapRoutes(r chi.Router, authRL *middleware.RateLimiter, h *handler.Han
 	r.With(middleware.RateLimitPerUserProblem(middleware.NewRateLimiter(shutdownCtx), "notice-route:", 1, 20)).
 		Post("/geo-notices/route-closures", h.FindRouteClosures)
 
+	// The own map as others see it (session only). Nothing is kept: a change
+	// of a zone or of what is shared counts with the next request.
+	r.Get("/shared-map/summary", h.GetSharedMapSummary)
+	r.With(middleware.RateLimitPerUserProblem(middleware.NewRateLimiter(shutdownCtx), "shared-map-tile:", 60, 600)).
+		Get("/shared-map/tiles/{z}/{x}/{y}", h.GetSharedMapTile)
+
 	// User-managed custom tile-URL layers
 	r.Route("/map-layers/user", func(r chi.Router) {
 		r.Get("/", h.GetUserMapLayers)

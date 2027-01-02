@@ -1191,7 +1191,26 @@
       "terraIncognita": "Fog is rising"
     },
     "terraIncognitaDiscovered": "{{area}} km² discovered",
+    "sharedView": {
+      "own": "My heatmap",
+      "title": "What others see",
+      "count_one": "What others see: {{shared}} of {{total}} trip",
+      "count_other": "What others see: {{shared}} of {{total}} trips",
+      "filteredOut": "Your filters exclude all trips.",
+      "noTrips": "There are no trips on your map yet.",
+      "failed": "Could not find out what others see.",
+      "incomplete": "The map is not fully loaded.",
+      "blockedBy": "What others see: only possible once “{{tool}}” is closed.",
+      "blocked": "What others see: only possible once the open tool is closed.",
+      "notReady": "The map is not ready yet.",
+      "stateOwn": "My heatmap, first of two views",
+      "stateShared": "What others see, second of two views",
+      "switch": "Click again to switch between your heatmap and what others see",
+      "filters": "The filters of your map apply here too. You can change them in your own view."
+    },
     "viewModes": {
+      "label": "View",
+      "heatmapShared": "Heatmap: what others see",
       "off": "Off",
       "tracks": "Tracks",
       "heatmap": "Heatmap",

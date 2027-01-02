@@ -58,3 +58,31 @@ func TestShared(t *testing.T) {
 		}
 	})
 }
+
+// A limit above one lets a user do several at a time, but no more.
+func TestSharedPerUser(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := NewShared(SharedLimits{AtOnce: 3, PerUser: 2, Waiting: 1, WaitingPerUser: 1, Timeout: time.Second})
+		var leave []func()
+		for range 2 {
+			done, err := s.Enter(t.Context(), "a")
+			if err != nil {
+				t.Fatal(err)
+			}
+			leave = append(leave, done)
+		}
+		if _, err := s.Enter(t.Context(), "a"); !errors.Is(err, ErrBusy) {
+			t.Errorf("third of one user: %v", err)
+		}
+		done, err := s.Enter(t.Context(), "b")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, leave := range append(leave, done) {
+			leave()
+		}
+		if !s.Idle() {
+			t.Error("a place is still taken")
+		}
+	})
+}

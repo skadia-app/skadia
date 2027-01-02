@@ -58,7 +58,7 @@ func (w *wrappedWriter) Flush() { _ = w.FlushError() }
 
 // tilePath splits the path of a map tile into the source or layer and what
 // follows, whatever form the client gives the position.
-var tilePath = regexp.MustCompile(`(?s)^(/api/v1/(?:(?:coverage/)?tiles/[^/]*|map-layers/(?:user/)?[^/]*/tiles|geo-notices/tiles))/.*$`)
+var tilePath = regexp.MustCompile(`(?s)^(/api/v1/(?:(?:coverage/)?tiles/[^/]*|map-layers/(?:user/)?[^/]*/tiles|geo-notices/tiles|shared-map/tiles))/.*$`)
 
 // LoggedPath returns the path of a request for the log, without the position of
 // a map tile: next to the address of the client it would show which area

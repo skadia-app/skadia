@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from 'react'
+import { useEffect, useState, type ReactNode, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import { displayMapLayerName } from '@/lib/i18nDisplay'
 import type { BaseStyle } from '@/lib/mapStyles'
@@ -6,16 +6,20 @@ import { type BaseMapChoice, baseMapChoices } from '@/lib/baseMapChoices'
 import { MapLayerRow, MapLayerSections } from '@/components/MapLayerGroups'
 import { MapLayerLabel } from '@/components/MapLayerLabel'
 import { LayerPanel, type LayerPanelState } from '@/components/LayerPanel'
+import { RowMenu } from '@/components/map/RowMenu'
 import type { UseBaseMapStyleResult } from '@/hooks/useBaseMapStyle'
 
 interface MapLayerPickerProps {
   catalog: UseBaseMapStyleResult
   setBaseStyle: (style: BaseStyle) => void
-  panel: LayerPanelState
+  /** The layers above the base map, none for a map without them. */
+  panel?: LayerPanelState
   baseStylesCollapsed: boolean
   baseStylesFullRowRef: RefObject<HTMLDivElement | null>
   /** The row shown while the base styles are collapsed. */
   collapsedRowRef: RefObject<HTMLDivElement | null>
+  /** Further choices at the end of the collapsed row. */
+  children?: ReactNode
 }
 
 export function MapLayerPicker({
@@ -25,6 +29,7 @@ export function MapLayerPicker({
   baseStylesCollapsed,
   baseStylesFullRowRef,
   collapsedRowRef,
+  children,
 }: MapLayerPickerProps) {
   const { t } = useTranslation()
   const { selectedKey, baseLayers, disabledLayers } = catalog
@@ -40,18 +45,17 @@ export function MapLayerPicker({
 
   // Escape belongs to the innermost open control before the surrounding map tool.
   useEffect(() => {
-    if (!layerMenuOpen && !layerPanelOpen) return
+    if (layerMenuOpen || !layerPanelOpen) return
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('[aria-modal="true"]')) return
       event.preventDefault()
-      if (layerMenuOpen) setLayerMenuOpen(false)
-      else setLayerPanelOpen(false)
+      setLayerPanelOpen(false)
     }
     document.addEventListener('keydown', handleEscape)
     return () => document.removeEventListener('keydown', handleEscape)
   }, [layerMenuOpen, layerPanelOpen])
 
-  const panelProps = { ...panel, open: layerPanelOpen, onOpenChange: setLayerPanelOpen }
+  const panelProps = panel && { ...panel, open: layerPanelOpen, onOpenChange: setLayerPanelOpen }
 
   const choices = baseMapChoices(baseLayers, disabledLayers)
 
@@ -97,52 +101,40 @@ export function MapLayerPicker({
         className={`absolute bottom-[var(--map-controls-bottom,1rem)] left-4 z-20 max-w-[calc(100%-2rem)] flex items-stretch shadow-md ${baseStylesCollapsed ? 'invisible pointer-events-none' : ''}`}
       >
         {/* Scrollable base-layer area — overflow-hidden kept here so LayerPanel can overflow upward */}
-        <div className="rounded-l-lg overflow-hidden border border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm flex-shrink min-w-0">
+        <div
+          className={`${panelProps ? 'rounded-l-lg' : 'rounded-lg'} overflow-hidden border border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm flex-shrink min-w-0`}
+        >
           <div className="flex overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <MapLayerRow layers={choices}>{layer => renderOption(layer, false)}</MapLayerRow>
           </div>
         </div>
         {/* LayerPanel — sibling outside overflow-hidden so its dropdown can overflow upward.
             No blur here: it would tie the dropdown to the button instead of the row. */}
-        <div className="border border-l-0 border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 rounded-r-lg flex-shrink-0">
-          <LayerPanel {...panelProps} />
-        </div>
+        {panelProps && (
+          <div className="border border-l-0 border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 rounded-r-lg flex-shrink-0">
+            <LayerPanel {...panelProps} />
+          </div>
+        )}
       </div>
       {baseStylesCollapsed && (
-        <div
-          ref={collapsedRowRef}
-          className="absolute bottom-[var(--map-controls-bottom,1rem)] left-4 z-20 flex max-w-[calc(100%-2rem)] items-end gap-1"
-        >
-          {layerMenuOpen && <div className="fixed inset-0 z-[9]" onClick={() => setLayerMenuOpen(false)} />}
-          <div className="relative min-w-0">
-            <button
-              onClick={() => setLayerMenuOpen(o => !o)}
-              className="flex max-w-full items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm shadow-md text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 cursor-pointer transition-colors"
+        <div className="absolute bottom-[var(--map-controls-bottom,1rem)] left-4 z-20 flex max-w-[calc(100%-2rem)] flex-wrap items-end gap-1">
+          <div ref={collapsedRowRef} className="flex min-w-0 max-w-full flex-wrap items-end gap-1">
+            <RowMenu
+              open={layerMenuOpen}
+              onOpenChange={setLayerMenuOpen}
+              label={
+                <span className="max-w-32 truncate">
+                  {selectedBaseLayer ? <MapLayerLabel layer={selectedBaseLayer} /> : selectedKey}
+                </span>
+              }
             >
-              <span className="max-w-32 truncate">
-                {selectedBaseLayer ? <MapLayerLabel layer={selectedBaseLayer} /> : selectedKey}
-              </span>
-              <svg
-                className={`w-3 h-3 shrink-0 transition-transform ${layerMenuOpen ? 'rotate-180' : ''}`}
-                viewBox="0 0 20 20"
-                fill="currentColor"
-              >
-                <path
-                  fillRule="evenodd"
-                  d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
-                  clipRule="evenodd"
-                />
-              </svg>
-            </button>
-            {layerMenuOpen && (
-              <div className="absolute bottom-full mb-1 left-0 flex flex-col rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white/95 dark:bg-neutral-800/95 backdrop-blur-sm shadow-lg w-max min-w-full max-w-[min(16rem,var(--map-inner-width,100vw))] max-h-[max(0px,calc(var(--map-height,80dvh)-var(--map-controls-bottom,1rem)-var(--map-layer-row-height,2rem)-1rem))] overflow-y-auto z-10">
-                <MapLayerSections layers={choices} headingClassName="px-3 pt-1.5 pb-0.5">
-                  {layer => renderOption(layer, true)}
-                </MapLayerSections>
-              </div>
-            )}
+              <MapLayerSections layers={choices} headingClassName="px-3 pt-1.5 pb-0.5">
+                {layer => renderOption(layer, true)}
+              </MapLayerSections>
+            </RowMenu>
+            {panelProps && <LayerPanel buttonRounded {...panelProps} />}
           </div>
-          <LayerPanel buttonRounded {...panelProps} />
+          {children}
         </div>
       )}
     </>

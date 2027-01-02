@@ -271,6 +271,8 @@ auth_audit_log.duration_ms number
 # An archive holds times and random ids, compressed.
 background_jobs.sha256 secret
 /api/v1/activities/export-zip.* secret
+# A drawn tile holds random ids in binary form.
+/api/v1/shared-map/tiles/{z}/{x}/{y}.* secret
 background_jobs.size_bytes number
 background_jobs.total_size_bytes number
 background_jobs.secret_hash secret
