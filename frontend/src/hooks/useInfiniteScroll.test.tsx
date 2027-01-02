@@ -69,3 +69,10 @@ it('reads nothing more while the end of the list is out of view', async () => {
   expect(screen.getByText('page 0')).toBeTruthy()
   expect(readPage).toHaveBeenCalledTimes(1)
 })
+
+it('goes by the newest state when the browser reports several at once', async () => {
+  reported = [{ isIntersecting: false }, { isIntersecting: true }]
+  renderList()
+  await settle()
+  expect(readPage).toHaveBeenCalledTimes(3)
+})

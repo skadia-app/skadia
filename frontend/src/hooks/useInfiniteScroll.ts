@@ -27,7 +27,8 @@ export function useInfiniteScroll(query: Pages, { enabled = true, rootMargin }: 
     if (!enabled || isError || !sentinel) return
     const observer = new IntersectionObserver(
       entries => {
-        if (entries[0]?.isIntersecting && hasNextPage && !isFetchingNextPage) void fetchNextPage()
+        // Several changes can arrive at once, the newest last.
+        if (entries.at(-1)?.isIntersecting && hasNextPage && !isFetchingNextPage) void fetchNextPage()
       },
       { rootMargin },
     )

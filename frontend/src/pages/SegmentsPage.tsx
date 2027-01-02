@@ -13,6 +13,7 @@ import {
 import { getMe } from '@/api/auth'
 import { useModal } from '@/lib/modal'
 import { useToast } from '@/lib/toast'
+import { useInfiniteScroll } from '@/hooks/useInfiniteScroll'
 import { useSegmentRecalculation } from '@/hooks/useSegmentRecalculation'
 import { comparisonTab, SEGMENT_TAB_PARAM } from '@/lib/segmentTabs'
 import { segmentGroupColor } from '@/lib/sportGroupColors'
@@ -24,6 +25,7 @@ import { triggerBlobDownload } from '@/lib/utils'
 import { invalidateSegmentResults } from '@/lib/valueCheckInvalidation'
 import SegmentEditorModal from '@/components/SegmentEditorModal'
 import SegmentEditModal from '@/components/SegmentEditModal'
+import { LoadFailed } from '@/components/gear/workshop/readState'
 import DifficultyBadge from '@/components/DifficultyBadge'
 import { EyeOff, Lock, Trash2, FilterX, ChevronDown, ChevronUp, Users } from 'lucide-react'
 import {
@@ -61,18 +63,6 @@ const SURFACE_LABELS = new Set(SURFACE_DROPDOWN_OPTIONS)
 const VISIBILITY_ALL = ['public', 'private', 'shared'] as const
 const ELEVATION_KIND_ALL = ['flat', 'hilly', 'uphill', 'downhill'] as const
 type ElevationKind = (typeof ELEVATION_KIND_ALL)[number]
-
-export function shouldFetchNextSegmentPage({
-  isIntersecting,
-  hasNextPage,
-  isFetchingNextPage,
-}: {
-  isIntersecting: boolean
-  hasNextPage: boolean
-  isFetchingNextPage: boolean
-}): boolean {
-  return isIntersecting && hasNextPage && !isFetchingNextPage
-}
 
 /** Kinds the list shows without a choice. A zone can hide a segment of any kind, so that filter starts with all. */
 function defaultSegmentTypes(params: URLSearchParams): readonly string[] {
@@ -329,13 +319,15 @@ export default function SegmentsPage() {
     ],
   )
 
-  const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading, isError, refetch } = useInfiniteQuery({
+  const segmentsQuery = useInfiniteQuery({
     queryKey: ['segments', filterParams],
     queryFn: ({ pageParam }) => fetchSegments({ ...filterParams, cursor: pageParam, limit: 50 }),
     getNextPageParam: lastPage => (lastPage.has_more ? lastPage.next_cursor : undefined),
     initialPageParam: undefined as string | undefined,
     enabled: !hasExplicitEmptySegmentTypes,
   })
+  const { data, hasNextPage, isFetching, isFetchingNextPage, isLoading, isError } = segmentsQuery
+  const { sentinelRef, retryLoad } = useInfiniteScroll(segmentsQuery, { rootMargin: '600px 0px' })
 
   const segments = useMemo(() => data?.pages.flatMap(p => p.segments) ?? [], [data])
   const segmentRecomputeAvailable = featureAvailable(capabilities, 'segment_recompute')
@@ -377,29 +369,6 @@ export default function SegmentsPage() {
       setSearchParams(next, { replace: true })
     }
   }, [sacFilter.length, mtbFilter.length])
-
-  const sentinelRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    const el = sentinelRef.current
-    if (!el || !hasNextPage) return
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (
-          shouldFetchNextSegmentPage({
-            isIntersecting: entry.isIntersecting,
-            hasNextPage: !!hasNextPage,
-            isFetchingNextPage,
-          })
-        ) {
-          fetchNextPage()
-        }
-      },
-      { rootMargin: '600px 0px' },
-    )
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [fetchNextPage, hasNextPage, isFetchingNextPage])
 
   const deleteMut = useMutation({
     mutationFn: deleteSegment,
@@ -471,14 +440,15 @@ export default function SegmentsPage() {
     return <div className="flex items-center justify-center h-64 text-neutral-400">{t('segmentsList.loading')}</div>
   }
 
-  // Error state keeps a reset button for back-navigation.
-  if (isError) {
+  // Error state keeps a reset button for back-navigation. Once there are
+  // segments, a failure is reported below them instead.
+  if (isError && segments.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center h-64 gap-3 text-neutral-400">
         <p className="text-sm">{t('segmentsList.loadError')}</p>
         <div className="flex items-center gap-2">
           <button
-            onClick={() => refetch()}
+            onClick={retryLoad}
             className="px-3 py-1.5 text-xs rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
           >
             {t('common.retry')}
@@ -1127,6 +1097,9 @@ export default function SegmentsPage() {
         <div ref={sentinelRef} className="h-8 flex items-center justify-center mt-4">
           {isFetchingNextPage && <span className="text-sm text-neutral-400">{t('common.loading')}</span>}
         </div>
+      )}
+      {isError && !isFetching && (
+        <LoadFailed onRetry={retryLoad} text={t('segmentsList.loadError')} className="mt-4 justify-center" />
       )}
 
       {editingSegment && <SegmentEditModal segment={editingSegment} onClose={() => setEditingSegment(null)} />}

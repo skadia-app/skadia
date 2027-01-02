@@ -1,4 +1,5 @@
 import { RoutesGpxPreview } from '@/components/GpxPreview'
+import { useInfiniteScroll } from '@/hooks/useInfiniteScroll'
 import { useGpxPreview } from '@/hooks/useGpxPreview'
 import { RouteSketch } from '@/components/route-planner/RouteSketch'
 import { useSportColor } from '@/lib/globalSportSettings'
@@ -17,6 +18,7 @@ import {
   type ListRoutesResponse,
   type PlannedRoute,
 } from '@/api/routes'
+import { LoadFailed } from '@/components/gear/workshop/readState'
 import { OpenSportRoutes } from '@/components/routes/OpenSportRoutes'
 import { useModal } from '@/lib/modal'
 import { useToast } from '@/lib/toast'
@@ -429,7 +431,6 @@ export default function RoutesPage() {
 
   // Debounced search
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const loadMoreRef = useRef<HTMLDivElement | null>(null)
   const handleSearchChange = useCallback((value: string) => {
     setSearchInput(value)
     if (searchTimerRef.current) clearTimeout(searchTimerRef.current)
@@ -462,39 +463,18 @@ export default function RoutesPage() {
     }
   }, [sortBy, sportPredicates, modifierFilters, search])
 
-  const {
-    data: routesResponse,
-    fetchNextPage,
-    hasNextPage,
-    isFetchingNextPage,
-    isLoading,
-    isError,
-  } = useInfiniteQuery({
+  const routesQuery = useInfiniteQuery({
     queryKey: ['routes', queryParams],
     queryFn: ({ pageParam }) => listRoutes({ ...queryParams, limit: ROUTES_PAGE_LIMIT, offset: pageParam }),
     initialPageParam: 0,
     getNextPageParam: nextRoutesOffset,
     staleTime: 30_000,
   })
+  const { data: routesResponse, hasNextPage, isFetching, isFetchingNextPage, isLoading, isError } = routesQuery
+  const { sentinelRef, retryLoad } = useInfiniteScroll(routesQuery, { rootMargin: '600px 0px' })
 
   const routes = useMemo(() => routesResponse?.pages.flatMap(page => page.routes) ?? [], [routesResponse])
   const totalRoutes = routesResponse?.pages[0]?.total ?? 0
-
-  useEffect(() => {
-    if (!hasNextPage) return
-    const node = loadMoreRef.current
-    if (!node) return
-    const observer = new IntersectionObserver(
-      entries => {
-        if (entries.some(entry => entry.isIntersecting) && !isFetchingNextPage) {
-          fetchNextPage()
-        }
-      },
-      { rootMargin: '600px 0px' },
-    )
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [fetchNextPage, hasNextPage, isFetchingNextPage])
 
   // Client-side filtering when backend doesn't support search
   const filteredRoutes = useMemo(() => {
@@ -582,7 +562,8 @@ export default function RoutesPage() {
     </div>
   )
 
-  if (isLoading || isError) {
+  // Once there are routes, a failure is reported below them instead.
+  if (isLoading || (isError && routes.length === 0)) {
     return (
       <div className="relative">
         {header}
@@ -600,7 +581,7 @@ export default function RoutesPage() {
             </svg>
             <p className="text-sm">{t('routesPage.loadError')}</p>
             <button
-              onClick={() => queryClient.invalidateQueries({ queryKey: ['routes'] })}
+              onClick={retryLoad}
               className="px-3 py-1.5 text-xs rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
             >
               {t('common.retry')}
@@ -792,16 +773,17 @@ export default function RoutesPage() {
               />
             ))}
           </div>
-          <div ref={loadMoreRef} className="h-12 flex items-center justify-center text-xs text-neutral-400">
+          <div ref={sentinelRef} className="h-12 flex items-center justify-center text-xs text-neutral-400">
             {isFetchingNextPage
               ? t('routesPage.pagination.loadingMore')
-              : hasNextPage
-                ? ''
-                : filteredRoutes.length > ROUTES_PAGE_LIMIT
-                  ? t('routesPage.pagination.allLoaded')
-                  : ''}
+              : !hasNextPage && !isError && filteredRoutes.length > ROUTES_PAGE_LIMIT
+                ? t('routesPage.pagination.allLoaded')
+                : ''}
           </div>
         </>
+      )}
+      {isError && !isFetching && (
+        <LoadFailed onRetry={retryLoad} text={t('routesPage.loadError')} className="justify-center" />
       )}
 
       {/* FAB: visible on mobile; larger viewports use the header button. */}
