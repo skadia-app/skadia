@@ -14,23 +14,23 @@ import (
 // synthetic packed tags. Deliberate cost-rule/default changes must update them.
 func TestProfileCostExactResults(t *testing.T) {
 	expected := map[string]string{
-		"gravel":           "bbf362664b3ba640",
-		"gravel/custom":    "bcf92a869e4b9d1d",
-		"gravel/limited":   "7942f944f919ec89",
+		"gravel":           "445e59dd50d5c63e",
+		"gravel/custom":    "99db72f1a3848663",
+		"gravel/limited":   "577b9cf78dd5fd80",
 		"hiking":           "d012175b3d79081d",
-		"hiking/custom":    "12c595f56de73e52",
-		"hiking/limited":   "d6875f28e4929783",
+		"hiking/custom":    "68fe40dfd7a08974",
+		"hiking/limited":   "df6c793d417cbeb9",
 		"landmark":         "a18183acf29092c7",
-		"mtb":              "9857813c00b1cd81",
-		"mtb/custom":       "0f60e57f479f9a48",
-		"mtb/limited":      "29d11916b7dc68fe",
+		"mtb":              "c2034575b68bbf67",
+		"mtb/custom":       "97042ffbcba7f64a",
+		"mtb/limited":      "4b716ff442933889",
 		"nil":              "9d2200872d7dcce8",
-		"road":             "8bf46b401aeac1c9",
-		"road/custom":      "2b26699016ca744c",
-		"road/limited":     "ad7189389f9208ca",
-		"trekking":         "489ba124f5a3a207",
-		"trekking/custom":  "a29197e969b6a7fd",
-		"trekking/limited": "9520ea62e371c7dd",
+		"road":             "efa62b54b42c836b",
+		"road/custom":      "5ac25f2447988e3d",
+		"road/limited":     "3a441a84736e06ad",
+		"trekking":         "19af28c7e81c9fd9",
+		"trekking/custom":  "3464fd97d07b9245",
+		"trekking/limited": "d464406a2f8836f7",
 	}
 	tags := profileCostParityTags()
 	for name, cfg := range profileCostParityConfigs(t) {

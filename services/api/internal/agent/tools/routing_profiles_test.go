@@ -245,7 +245,7 @@ func TestListRoutingProfiles(t *testing.T) {
 		!slices.Equal(mine["needs_clarification"].([]string), []string{"is_electric"}) {
 		t.Errorf("own profile: %v", mine)
 	}
-	if limits := mine["difficulty_limits"].(map[string]any); limits["max_mtb_scale"] != 3 || limits["max_sac_scale"] != "no_limit" {
+	if limits := mine["difficulty_limits"].(map[string]any); limits["max_mtb_scale"] != 3 || limits["max_sac_scale"] != 2 {
 		t.Errorf("limits of the own profile: %v", limits)
 	}
 	if values := mine["own_values"].(map[string]any); values["forest_bonus"] == nil || values["path_cost"] != nil {

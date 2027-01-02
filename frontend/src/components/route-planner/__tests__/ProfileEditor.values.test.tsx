@@ -122,6 +122,25 @@ describe('ProfileEditor values', () => {
     expect(onChange).toHaveBeenCalledTimes(1)
   })
 
+  it('inherits the MTB trail preference and keeps an explicit zero only on MTB', async () => {
+    vi.mocked(getProfileDefaults).mockResolvedValue({ ...defaults, profile: 'mtb', path_preference: 15 })
+    const { onChange, setConfig } = renderEditor({ profile: 'mtb' })
+    const { slider } = await field(/Wegtypen/, 'Trailvorliebe')
+    expect(slider).toHaveValue('15')
+    expect(slider).toHaveAttribute('min', '0')
+    expect(slider).toHaveAttribute('max', '30')
+    expect(slider).toHaveAttribute('step', '0.5')
+    fireEvent.change(slider, { target: { value: '0' } })
+    fireEvent.pointerUp(slider)
+    expect(onChange).toHaveBeenLastCalledWith({ profile: 'mtb', path_preference: 0 })
+    expect(slider).toHaveValue('0')
+
+    vi.mocked(getProfileDefaults).mockResolvedValue({ ...defaults, profile: 'gravel' })
+    act(() => setConfig({ profile: 'gravel', path_preference: 7 }))
+    await screen.findByText('Radrouten-Boost')
+    expect(screen.queryByText('Trailvorliebe')).not.toBeInTheDocument()
+  })
+
   it('offers to load missing defaults again', async () => {
     vi.mocked(getProfileDefaults).mockRejectedValueOnce(new Error('offline'))
     renderEditor()

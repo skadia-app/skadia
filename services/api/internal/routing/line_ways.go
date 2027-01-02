@@ -1,6 +1,9 @@
 package routing
 
-import "slices"
+import (
+	"math"
+	"slices"
+)
 
 // lineWays lists the ways a line uses, in order. It includes those of which the
 // line only uses a part, at the start and the end. A way reaches from its first
@@ -58,7 +61,9 @@ func (r *RouteResult) compareWay(reader GraphReader, handle, tags1 uint64, lengt
 	r.WholeWaysAscentM += ascentM
 	if cfg != nil && cfg.EdgeCostRaw != nil {
 		r.DistSum += float32(lengthM)
-		r.QualitySum += float32(lengthM) * cfg.EdgeCostRaw(tags1, reader.EdgeTags2(handle)).Flat
+		riseDm := int32(math.Round((ascentM - descentM) * 10))
+		cost := cfg.EdgeCostRaw(tags1, reader.EdgeTags2(handle)).onGrade(riseDm, float32(lengthM))
+		r.QualitySum += float32(lengthM) * cost.Flat
 		r.AscentSum += float32(ascentM)
 		r.DescentSum += float32(descentM)
 	}

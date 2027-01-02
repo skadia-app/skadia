@@ -227,7 +227,7 @@ func TestSuggestRouteGoalSearchFailures(t *testing.T) {
 	}
 }
 
-// Zero in a profile lets every grade pass; it is not the strictest limit.
+// Compare the goal with the inherited or explicitly saved ceiling, including zero.
 func TestGoalLimits(t *testing.T) {
 	useNativeProfiles(t)
 	row := func(base, config string) routingProfile {
@@ -241,6 +241,10 @@ func TestGoalLimits(t *testing.T) {
 		{"mtb", `{}`, goalDifficulty{MaxMtbScale: new(difficultyGrade(2))}, nil},
 		{"mtb", `{}`, goalDifficulty{MaxMtbScale: new(difficultyGrade(3))}, []string{"max_mtb_scale"}},
 		{"mtb", `{"max_mtb_scale":0}`, goalDifficulty{MaxMtbScale: new(difficultyGrade(3))}, []string{"max_mtb_scale"}},
+		{"mtb", `{}`, goalDifficulty{MaxSacScale: new(difficultyGrade(3))}, []string{"max_sac_scale"}},
+		{"gravel", `{}`, goalDifficulty{MaxMtbScale: new(difficultyGrade(1))}, nil},
+		{"gravel", `{}`, goalDifficulty{MaxMtbScale: new(difficultyGrade(2))}, []string{"max_mtb_scale"}},
+		{"trekking", `{}`, goalDifficulty{MaxMtbScale: new(difficultyGrade(1))}, []string{"max_mtb_scale"}},
 		{"trekking", `{"max_mtb_scale":0}`, goalDifficulty{MaxMtbScale: new(difficultyGrade(-1))}, []string{"max_mtb_scale"}},
 		{"gravel", `{"max_mtb_scale":-1}`, goalDifficulty{MaxMtbScale: new(difficultyGrade(3))}, nil},
 		{"hiking", `{"max_sac_scale":0}`, goalDifficulty{MaxSacScale: new(difficultyGrade(1))}, []string{"max_sac_scale"}},

@@ -31,6 +31,13 @@ type EdgeCostFactors struct {
 	Up       float32 // uphillcostfactor (0 = use Flat)
 	Down     float32 // downhillcostfactor (0 = use Flat)
 	WayClass uint8   // 0=normal, 1=ferry, 2=mainroad — for initialcost tracking
+	grade    trailGrade
+}
+
+// travelCost prices the edge in its direction of travel. For incoming
+// views, reverse the height difference before calling this method.
+func (ev EdgeView) travelCost(price func(uint64, uint64) EdgeCostFactors) EdgeCostFactors {
+	return price(ev.Tags1, ev.Tags2).onGrade(ev.DeltaEle, float32(ev.Dist)/100)
 }
 
 // blockedEdge is the answer for an edge the profile must not use. It is returned

@@ -3317,7 +3317,7 @@
         },
         "max_sac_scale": {
           "label": "Escala SAC máx.",
-          "hint": "0 permite solo caminos sin clasificación SAC. Del 1 al 6, el límite va de T1 a T6. ∞ quita el límite."
+          "hint": "0 permite solo caminos sin clasificación SAC. Del 1 al 6, el límite va de T1 a T6. ∞ quita el límite. En bicicleta, el límite T solo se aplica a vías sin grado S y nunca a pistas forestales."
         },
         "sac_preferred": {
           "label": "Nivel SAC preferido",
@@ -3325,7 +3325,7 @@
         },
         "max_mtb_scale": {
           "label": "Escala MTB máx.",
-          "hint": "Del 0 al 5, el límite va de S0 a S5. ∞ quita el límite."
+          "hint": "Del 0 al 5, el límite va de S0 a S5. ∞ quita el límite. El límite S también se aplica a las pistas forestales. Por defecto, la bici de gravel admite S1 con una penalización y el perfil de trekking solo S0."
         },
         "max_via_ferrata": {
           "label": "Dificultad máx. de vía ferrata",
@@ -3371,8 +3371,8 @@
           "hint": "0 desactiva la preferencia. Con 1 tiene el máximo peso."
         },
         "path_preference": {
-          "label": "Preferencia por senderos",
-          "hint": "Multiplicador para senderos vs vías (<1 = senderos preferidos)"
+          "label": "Preferencia por los senderos",
+          "hint": "En llano y en bajada, el perfil MTB favorece los senderos con un grado S adecuado. Cuanto mayor sea el valor, más costarán las otras vías. La preferencia disminuye en las subidas. 0 la desactiva."
         },
         "wet_weather": {
           "label": "Tiempo húmedo",

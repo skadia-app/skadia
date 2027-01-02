@@ -3317,7 +3317,7 @@
         },
         "max_sac_scale": {
           "label": "Scala SAC max.",
-          "hint": "0 ammette solo percorsi senza classificazione SAC. Da 1 a 6 il limite va da T1 a T6. ∞ rimuove il limite."
+          "hint": "0 ammette solo percorsi senza classificazione SAC. Da 1 a 6 il limite va da T1 a T6. ∞ rimuove il limite. In bici, il limite T si applica solo ai percorsi senza grado S e mai alle strade forestali."
         },
         "sac_preferred": {
           "label": "Livello SAC preferito",
@@ -3325,7 +3325,7 @@
         },
         "max_mtb_scale": {
           "label": "Scala MTB max.",
-          "hint": "Da 0 a 5 il limite va da S0 a S5. ∞ rimuove il limite."
+          "hint": "Da 0 a 5 il limite va da S0 a S5. ∞ rimuove il limite. Il limite S vale anche sulle strade forestali. Di norma, il gravel ammette S1 con una penalità e il profilo trekking solo S0."
         },
         "max_via_ferrata": {
           "label": "Via ferrata max.",
@@ -3371,8 +3371,8 @@
           "hint": "0 disattiva la preferenza. A 1 la preferenza è massima."
         },
         "path_preference": {
-          "label": "Preferenza sentieri",
-          "hint": "Moltiplicatore per sentieri vs strade (<1 = sentieri preferiti)"
+          "label": "Preferenza per i sentieri",
+          "hint": "In piano e in discesa, la MTB privilegia i sentieri di grado S adatto. Valori più alti aumentano il costo degli altri percorsi. In salita la preferenza si attenua. 0 la disattiva."
         },
         "wet_weather": {
           "label": "Meteo bagnata",
