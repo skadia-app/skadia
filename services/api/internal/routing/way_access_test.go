@@ -25,7 +25,8 @@ func TestEdgeCost_NoBonusOpensABlockedWay(t *testing.T) {
 	cost := costsOf(t, cheap)
 	for _, highway := range []string{"cycleway", "primary"} {
 		for _, surface := range []string{"dirt", "earth", "ground", "mud", "grass", "sand", "snow", "ice"} {
-			if got := cost(encodeTags(highway, surface), tags2); !got.Blocked() {
+			way := graph.RawTags{Highway: highway, Surface: surface, Foot: "no"}
+			if got := cost(graph.EncodeOSMTags(&way), tags2); !got.Blocked() {
 				t.Errorf("%s with surface %s: cost = %v, want blocked", highway, surface, got.Flat)
 			}
 		}
@@ -153,8 +154,7 @@ func TestWayAccess_ReleasedTrunkRoads(t *testing.T) {
 	}
 }
 
-// A rural way with a bad surface has a fixed price for road bikes. What access costs
-// comes on top of it.
+// An access surcharge applies on top of the cost of the surface.
 func TestEdgeCost_AccessCountsOnUnpavedRoads(t *testing.T) {
 	cost := costsOf(t, ProfileConfig{Profile: "road"})
 	price := func(tags graph.RawTags) float32 {
@@ -232,12 +232,15 @@ func TestLandmarkClosure_CountsNoAccessRule(t *testing.T) {
 func TestRoute_PushesBikesOnlyForShortWays(t *testing.T) {
 	const footway, residential = uint64(graph.HighwayFootway), uint64(graph.HighwayResidential)
 	oneWay := graph.EncodeOSMTags(&graph.RawTags{Highway: "residential", Oneway: true, OnewayBicycle: true})
+	dirt := encodeTags("path", "dirt")
 	for _, tc := range []struct {
 		name     string
 		shortcut int // length of the way from 0 to 1, in cm
 		tags     uint64
 		wantM    float64
 	}{
+		{"short dirt connection", 2_000, dirt, 20},
+		{"long dirt connection", 40_000, dirt, 1_600},
 		{"short without release", 2_000, footway, 20},
 		{"long without release", 40_000, footway, 1_600},
 		{"short", 2_000, footway | uint64(graph.AccessNo)<<27, 20},
@@ -256,7 +259,11 @@ func TestRoute_PushesBikesOnlyForShortWays(t *testing.T) {
 				{0, 2, 80_000, int(residential)}, {2, 0, 80_000, int(residential)},
 				{2, 1, 80_000, int(residential)}, {1, 2, 80_000, int(residential)},
 			})
-			cfg, err := BuildCostConfig(ProfileConfig{Profile: "trekking", TurnCost: new(float32(0))})
+			profile := "trekking"
+			if tc.tags == dirt {
+				profile = "road"
+			}
+			cfg, err := BuildCostConfig(ProfileConfig{Profile: profile, TurnCost: new(float32(0))})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -346,7 +353,7 @@ func TestSnapToEdge_FollowsTheAccessRule(t *testing.T) {
 }
 
 func TestBikeAccessOnWalkingWays(t *testing.T) {
-	for _, name := range []string{"mtb", "gravel", "trekking"} {
+	for _, name := range []string{"mtb", "gravel", "trekking", "road"} {
 		cost := costsOf(t, ProfileConfig{Profile: name})
 		for _, hw := range []string{"footway", "bridleway", "pedestrian"} {
 			for _, tc := range []struct {

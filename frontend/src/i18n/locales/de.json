@@ -3392,7 +3392,7 @@
       "unscaledViaFerrataWarning": "Achtung: Erlaubt Routen über Klettersteige ohne bestätigte Schwierigkeitsangabe in OSM. Die Schwierigkeit kann zwischen K1 und K6 liegen. Nur mit Ortskenntnis aktivieren.",
       "highway": {
         "title": "Wegekosten",
-        "pavedTracksOnly": "nur befestigte Wege",
+        "roadTrackHint": "Gilt für Wirtschaftswege ohne Gradangabe. Unbefestigte Wege kosten zusätzlich.",
         "groups": {
           "trails": "Pfade",
           "roads": "Straßen"

@@ -29,7 +29,7 @@ const (
 //
 // An unknown value counts as a missing one, because the tiles do not keep it.
 // Customers pass like everybody else: a route cannot know who is one.
-func (t traveller) useOf(tags1, tags2 uint64, mountainBike bool) wayUse {
+func (t traveller) useOf(tags1, tags2 uint64, mountainBike, unrideable bool) wayUse {
 	highway := graph.DecodeHighway(tags1)
 	// Motorways stay closed whatever their tags say. Ferries are stored without a kind.
 	if highway <= graph.HighwayMotorwayLink {
@@ -65,7 +65,7 @@ func (t traveller) useOf(tags1, tags2 uint64, mountainBike bool) wayUse {
 		bicycle = general
 		riding = useWithoutBicycleTag(tags1, mountainBike, riding, walking)
 	}
-	if bicycle == graph.AccessNo {
+	if bicycle == graph.AccessNo || unrideable && riding != wayClosed {
 		if trunk || walking == wayClosed || !hasRoomToWalk(highway, tags1, tags2) {
 			return wayClosed
 		}

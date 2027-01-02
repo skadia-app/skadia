@@ -3392,7 +3392,7 @@
       "unscaledViaFerrataWarning": "Warning: enables routing over Via Ferrata ways without confirmed OSM difficulty. Actual difficulty can be K1 to K6. Enable only with local knowledge.",
       "highway": {
         "title": "Way costs",
-        "pavedTracksOnly": "paved tracks only",
+        "roadTrackHint": "Applies to tracks with no grade. Unpaved tracks cost extra.",
         "groups": {
           "trails": "Paths",
           "roads": "Roads"

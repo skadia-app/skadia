@@ -168,9 +168,9 @@ func TestEdgeCost_PathExpensive_ForRoad(t *testing.T) {
 
 	cfg, _ := BuildCostConfig(ProfileConfig{Profile: "road"})
 	ecf := cfg.EdgeCost(g.EdgeTags1[0], g.EdgeTags2[0])
-	// path=10 for road profile
-	if ecf.Flat < 9.0 {
-		t.Errorf("road path: Flat=%f, expected >=10", ecf.Flat)
+	// Paths with an unknown surface are expensive connectors.
+	if ecf.Blocked() || ecf.Flat < 10 {
+		t.Errorf("road path: Flat=%f, expected an open connector costing at least 10", ecf.Flat)
 	}
 }
 
@@ -1215,7 +1215,7 @@ func TestProfileDefaults_MatchRouterCosts(t *testing.T) {
 	t.Run("customized", func(t *testing.T) {
 		saveAndRestoreBuiltins(t)
 		dir := t.TempDir()
-		// Footways stay blocked for road. Types missing here use the costs of the router.
+		// Types missing here use the costs of the router.
 		profile := `{
 			"profile": "road", "name": "Test Road",
 			"uphill_cost": 9, "downhill_cost": 4,
@@ -1239,8 +1239,8 @@ func TestProfileDefaults_MatchRouterCosts(t *testing.T) {
 		if defaults.CyclewayCost == nil || *defaults.CyclewayCost != 4.5 {
 			t.Errorf("CyclewayCost = %v, want the value of the file, 4.5", defaults.CyclewayCost)
 		}
-		if defaults.FootwayCost != nil {
-			t.Errorf("FootwayCost = %v, want nil for a blocked type", *defaults.FootwayCost)
+		if defaults.FootwayCost == nil || *defaults.FootwayCost != 3 {
+			t.Errorf("FootwayCost = %v, want the value of the file, 3", defaults.FootwayCost)
 		}
 	})
 }

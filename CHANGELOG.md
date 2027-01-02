@@ -359,6 +359,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Road bike routes favor quiet paved roads and can use paved paths and shared footways open to bikes. When the surface is unknown, the planner favors cycleways and grade 1 tracks over other paths and tracks. It avoids rough tracks and never charges more for riding on gravel than for pushing on the same way. You can adjust path, footway and bridleway costs in the profile editor. The new S0 and T1 limits can mean a long detour around technical trails. Saved settings still apply.
 - Bike routes avoid footways, pedestrian areas and bridleways without bicycle access. Where walking is allowed, short connections can still involve pushing the bike. Mountain bikes can use trails with a mountain bike grade unless access is restricted.
 - Mountain bike routes favor rated trails on descents and level ground. They avoid difficult climbs and keep the selected prices for paved paths, footways and cycleways. Custom profiles inherit the new trail preference and climbing cost unless they have saved values of their own.
 - Bike routes use the bike grade first and ignore hiking grades on forest roads. Mountain bikes default to S2 and T2, gravel bikes to S1 and T1, and trekking bikes to S0 and T1. Gravel routes can use short S1 links to avoid long detours. Trekking routes may need a detour or lose a connection. Custom profiles inherit missing limits. Saved values stay in effect, including old defaults. A zero limit means S0 or T0. Saved routes change only when recalculated.

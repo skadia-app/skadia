@@ -3392,7 +3392,7 @@
       "unscaledViaFerrataWarning": "Attention : active le routage sur des ways via ferrata sans difficulté confirmée dans OSM. La difficulté réelle peut aller de K1 à K6. À activer seulement avec une connaissance locale.",
       "highway": {
         "title": "Coûts par type de voie",
-        "pavedTracksOnly": "chemins stabilisés uniquement",
+        "roadTrackHint": "Ce réglage concerne les chemins sans grade indiqué. Les chemins non revêtus coûtent plus cher.",
         "groups": {
           "trails": "Chemins",
           "roads": "Routes"

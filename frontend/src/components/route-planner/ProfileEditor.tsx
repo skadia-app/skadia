@@ -287,7 +287,7 @@ function HighwayCostSlider({
   const defaultDisplay = defaultValue !== null ? fmtNumber(defaultValue, 1) : t('routePlanner.profileEditor.blocked')
   const isEditing = editingField === fieldKey
   const hwMin = WAY_COST_LIMITS.min
-  const hwMax = 10
+  const hwMax = Math.max(10, defaultValue ?? 0)
   const isOverMax = slider.value > hwMax
 
   return (
@@ -481,10 +481,9 @@ export default function ProfileEditor({ config, onChange }: ProfileEditorProps) 
     )
   }
 
-  /** Build a tooltip hint, adding the paved-tracks hint for the road profile track slider. */
   function getHighwayHint(def: HighwayCostDef): string | undefined {
     if (def.key === 'track_cost' && currentProfile === 'road') {
-      return t('routePlanner.profileEditor.highway.pavedTracksOnly')
+      return t('routePlanner.profileEditor.highway.roadTrackHint')
     }
     return def.hint
   }

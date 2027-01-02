@@ -17,6 +17,7 @@ func TestBikeDifficulty(t *testing.T) {
 		{ProfileConfig{Profile: "mtb", MaxMtbScale: new(0), MaxSacScale: new(0)}, "0", "1"},
 		{ProfileConfig{Profile: "gravel"}, "1", "2"},
 		{ProfileConfig{Profile: "trekking"}, "0", "1"},
+		{ProfileConfig{Profile: "road"}, "0", "1"},
 	} {
 		cost := costsOf(t, tc.profile)
 		way := t3
@@ -41,6 +42,7 @@ func TestBikeDifficulty(t *testing.T) {
 		{ProfileConfig{Profile: "mtb", MaxSacScale: new(0)}, 0},
 		{ProfileConfig{Profile: "mtb"}, 2},
 		{ProfileConfig{Profile: "trekking"}, 1},
+		{ProfileConfig{Profile: "road"}, 1},
 		{ProfileConfig{Profile: "gravel"}, 1},
 	} {
 		cost := costsOf(t, tc.profile)
