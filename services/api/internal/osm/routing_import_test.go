@@ -105,6 +105,19 @@ func importScenes() []scene {
 				{"hiking", west, east, far, direct},
 			},
 		},
+		{
+			name: "closed to vehicles",
+			ways: directOrAround("highway=track,tracktype=grade1,vehicle=no"),
+			trips: []trip{
+				{"trekking", west, east, aside, direct},
+				{"hiking", west, east, direct, aside},
+			},
+		},
+		{
+			name:  "closed to vehicles but not to bikes",
+			ways:  directOrAround("highway=track,tracktype=grade1,vehicle=no,bicycle=yes"),
+			trips: []trip{{"trekking", west, east, direct, aside}},
+		},
 	}
 }
 

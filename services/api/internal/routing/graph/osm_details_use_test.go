@@ -27,6 +27,22 @@ func TestDetailsDecideWhoMayUseAWay(t *testing.T) {
 			details{"motorroad": "yes", "mtb": "designated", "vehicle": "yes"}, closed, closed, closed},
 		{"motorway, all released", tags{Highway: "motorway", Bicycle: "yes", Foot: "yes"},
 			details{"vehicle": "yes", "mtb": "designated"}, closed, closed, closed},
+
+		// The tag for vehicles closes a way without a value for bikes ...
+		{"vehicle=no", tags{Highway: "track"}, details{"vehicle": "no"}, pushing, pushing, open},
+		{"vehicle=private", tags{Highway: "track", Foot: "yes"}, details{"vehicle": "private"}, closed, closed, open},
+		{"vehicle=no, bicycle=yes", tags{Highway: "track", Bicycle: "yes"}, details{"vehicle": "no"}, open, open, open},
+		{"vehicle=no, bicycle=forestry", tags{Highway: "path", Bicycle: "forestry"}, details{"vehicle": "no"}, pushing, pushing, open},
+		{"vehicle=private, bicycle=use_sidepath", tags{Highway: "path", Bicycle: "use_sidepath"}, details{"vehicle": "private"}, closed, closed, open},
+		{"vehicle=private, bicycle=dismount", tags{Highway: "path", Bicycle: "dismount"}, details{"vehicle": "private"}, closed, closed, open},
+		{"vehicle=no, access=private", tags{Highway: "track", Access: "private", Foot: "yes"}, details{"vehicle": "no"}, closed, closed, open},
+		{"vehicle=private, access=no", tags{Highway: "footway", Access: "no", Foot: "yes"}, details{"vehicle": "private"}, closed, closed, open},
+		{"vehicle=no, access=no", tags{Highway: "footway", Access: "no", Foot: "yes"}, details{"vehicle": "no"}, pushing, pushing, open},
+		// ... and never opens one.
+		{"vehicle=yes, access=private", tags{Highway: "track", Access: "private", Foot: "yes"}, details{"vehicle": "yes"}, closed, closed, open},
+		{"vehicle=yes, access=no", tags{Highway: "track", Access: "no"}, details{"vehicle": "yes"}, closed, closed, closed},
+		{"vehicle=yes on a trunk road", tags{Highway: "trunk", Foot: "yes"}, details{"vehicle": "yes"}, closed, closed, open},
+		{"vehicle=destination, access=destination", tags{Highway: "track", Access: "destination"}, details{"vehicle": "destination"}, destination, destination, destination},
 	} {
 		use := func(profile string, tags1 uint64) string {
 			cfg, err := routing.BuildCostConfig(routing.ProfileConfig{Profile: profile})

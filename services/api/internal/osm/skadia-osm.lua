@@ -316,7 +316,7 @@ local tag_keys = {
 -- these tags mean (wayDetails in routing/graph/osm_details.go).
 for _, keys in ipairs({tag_keys.way, tag_keys.via_ferrata}) do
     for _, key in ipairs({
-        'motorroad',
+        'motorroad', 'vehicle',
     }) do
         table.insert(keys, key)
     end

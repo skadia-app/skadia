@@ -15,6 +15,9 @@ func TestApplyDetails(t *testing.T) {
 		{"motorroad", RawTags{Highway: "primary", Bicycle: "yes", Foot: "designated"}, wayDetails{"motorroad": "yes"},
 			RawTags{Highway: "primary", Bicycle: "no", Foot: "no"}},
 		{"no motorroad", RawTags{Highway: "primary"}, wayDetails{"motorroad": "no"}, RawTags{Highway: "primary"}},
+
+		{"vehicle", RawTags{Highway: "track", Access: "yes"}, wayDetails{"vehicle": "private"},
+			RawTags{Highway: "track", Access: "yes", Vehicle: "private"}},
 	} {
 		got := tc.tags
 		got.applyDetails(tc.details)

@@ -18,6 +18,7 @@ type RawTags struct {
 	TrailVisibility string
 	Smoothness      string
 	Access          string
+	Vehicle         string
 	Bicycle         string
 	Foot            string
 	Horse           string
