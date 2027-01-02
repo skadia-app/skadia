@@ -79,7 +79,8 @@ export function ActivityListHeader({ listing }: ActivityListHeaderProps) {
         )}
       </div>
 
-      <div className="flex items-center gap-4">
+      {/* On a phone this row, not the filter button, sets the edges of the filter panel. */}
+      <div className="relative flex flex-wrap items-center gap-x-4 gap-y-3">
         <Link
           to="/workouts"
           className="text-xs text-neutral-400 dark:text-neutral-500 hover:text-neutral-600 dark:hover:text-neutral-300 transition-colors"

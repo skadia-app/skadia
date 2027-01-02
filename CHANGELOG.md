@@ -431,6 +431,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Importing a segment no longer skips it because of an existing one that passes the same points but takes a different way between them.
 - Accepting a suggested route also switches the route planner to its routing profile, for example Mountain bike. Further legs are planned to match and the route is saved with the right profile. Undo brings the previous profile back.
 - The credits at the edge of the map stay readable in dark mode.
+- On a phone, the activities page is no longer wider than the screen. The search, filters and page size wrap, and the table scrolls sideways, so all its columns can be reached.
 - Clicking a segment on the map no longer opens its page while you plan a route or choose a point for a marker or place.
 - Importing a long segment no longer takes up to minutes when other long segments lie nearby. The check whether you already have the same segment now rules out most of them right away. Which segments count as the same has not changed.
 - Imports find the segments of long recordings again. The search for segments near a recording could take minutes when a long segment lay on it, and gave up. It now takes a fraction of a second. Recalculate the segment or process the activity again to get missing times. A recalculation also skips activities that only cross a segment or reach one end.
