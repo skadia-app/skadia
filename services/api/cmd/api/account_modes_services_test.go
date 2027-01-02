@@ -133,9 +133,9 @@ func modeServices(t *testing.T, mail *modeMail) []string {
 		HRV:    []garminapi.HRVSummary{{CalendarDate: day, LastNightAvg: new(55.0)}},
 		Weights: []garminapi.DailyWeightSummary{{SummaryDate: day,
 			AllWeightMetrics: []garminapi.DateWeight{{CalendarDate: day, Weight: new(70000.0), TimestampGMT: new(float64(wake.UnixMilli()))}}}},
-		FitnessAge: map[string]float64{day: 33},
+		FitnessAge: map[string]float64{day: 33}, Pulse: []garminapi.DailyHeartRate{garmintest.PulseOf(day, garmintest.Reading{At: wake, Value: new(55.0)})},
 	})
-	for _, service := range []string{"usersummary", "sleep", "hrv", "weight", "fitnessage"} {
+	for _, service := range []string{"usersummary", "sleep", "hrv", "weight", "fitnessage", "wellness"} {
 		mux.Handle("GET /"+service+"-service/", garmin)
 	}
 	mux.HandleFunc("GET /brouter", func(w http.ResponseWriter, _ *http.Request) {

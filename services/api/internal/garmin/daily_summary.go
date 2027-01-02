@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/garminapi"
@@ -43,31 +44,31 @@ func DailySummary(userID string, d garminapi.DailySummary, state string) (*model
 	return s, nil
 }
 
-// Worn reports whether the day has values of a watch. An activity alone, which
-// can come from any device, or goals do not count.
-func Worn(d garminapi.DailySummary) bool {
+// WatchDay tells which values of a watch a day has. Worn stands for any of them. An
+// activity alone, which can come from any device, or goals do not count.
+type WatchDay struct{ Worn, RestingPulse, BodyBattery, Oxygen bool }
+
+// WatchDayOf reads that from the list of the platform.
+func WatchDayOf(d garminapi.DailySummary) (w WatchDay) {
 	if d.IncludesWellnessData != nil && !*d.IncludesWellnessData {
-		return false
+		return w
 	}
-	var values []*float64
-	if d.Movement != nil && d.Movement.Steps != nil {
-		values = append(values, d.Movement.Steps.Value)
+	measured := func(values ...*float64) bool {
+		return slices.ContainsFunc(values, func(v *float64) bool { return positive(v) != nil })
 	}
-	if d.HeartRate != nil {
-		values = append(values, d.HeartRate.RestingValue, d.HeartRate.MinValue, d.HeartRate.MaxValue)
+	w.Worn = d.Movement != nil && d.Movement.Steps != nil && measured(d.Movement.Steps.Value) || d.Stress != nil && measured(d.Stress.AvgLevel)
+	if h := d.HeartRate; h != nil {
+		w.RestingPulse = measured(h.RestingValue)
+		w.Worn = w.Worn || measured(h.RestingValue, h.MinValue, h.MaxValue)
 	}
-	if d.Stress != nil {
-		values = append(values, d.Stress.AvgLevel)
+	if b := d.BodyBattery; b != nil {
+		w.BodyBattery = measured(b.MinValue, b.MaxValue)
 	}
-	if d.BodyBattery != nil {
-		values = append(values, d.BodyBattery.MaxValue)
+	if o := d.PulseOx; o != nil {
+		w.Oxygen = measured(o.AvgValue, o.MinValue, o.LatestValue)
 	}
-	for _, v := range values {
-		if positive(v) != nil {
-			return true
-		}
-	}
-	return false
+	w.Worn = w.Worn || w.BodyBattery || w.Oxygen
+	return w
 }
 
 // newDailySummary starts the record of a day, also for an archive. The resting

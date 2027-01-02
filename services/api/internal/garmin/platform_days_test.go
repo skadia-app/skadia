@@ -73,8 +73,8 @@ func TestPlatformDaysWithoutValues(t *testing.T) {
 	} {
 		day := fromJSON[garminapi.DailySummary](t, tc.raw)
 		got, err := DailySummary("account", day, "2026-06-16T08:00:00")
-		if err != nil || (got != nil) != tc.stored || Worn(day) != tc.worn {
-			t.Errorf("%s: %+v %v, worn %t", name, got, err, Worn(day))
+		if err != nil || (got != nil) != tc.stored || WatchDayOf(day).Worn != tc.worn {
+			t.Errorf("%s: %+v %v, worn %t", name, got, err, WatchDayOf(day).Worn)
 		}
 		if got != nil && (got.RestingHeartRate != nil || got.StressAvg != nil || got.TotalSteps != nil && *got.TotalSteps != 4000) {
 			t.Errorf("%s: %+v", name, got)

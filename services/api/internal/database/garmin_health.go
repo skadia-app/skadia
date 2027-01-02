@@ -26,19 +26,36 @@ const (
 	GarminHRV        GarminHealthKind = "hrv"
 	GarminWeight     GarminHealthKind = "weight"
 	GarminFitnessAge GarminHealthKind = "fitness_age"
+
+	GarminPulse       GarminHealthKind = "heart_rate"
+	GarminBodyBattery GarminHealthKind = "body_battery"
+	GarminOxygen      GarminHealthKind = "oxygen"
 )
 
-// GarminHealthKinds are all kinds in the order in which they are shown.
-var GarminHealthKinds = []GarminHealthKind{GarminDaily, GarminSleep, GarminHRV, GarminWeight, GarminFitnessAge}
+// GarminHealthKinds are all kinds in the order in which their recent days are
+// read. Those with one request for each day share a limit and come last, first of
+// them the pulse, because Garmin has it for some months only.
+var GarminHealthKinds = []GarminHealthKind{GarminDaily, GarminSleep, GarminHRV, GarminWeight, GarminBodyBattery, GarminPulse, GarminOxygen, GarminFitnessAge}
+
+// GarminHealthSwitches are what an account switches, in the order in which it is
+// shown.
+var GarminHealthSwitches = []GarminHealthKind{GarminDaily, GarminSleep, GarminHRV, GarminWeight, GarminFitnessAge}
+
+// GarminCurves are the kinds with the values over a day, in the order in which they
+// are shown. They have one switch.
+var GarminCurves = []GarminHealthKind{GarminPulse, GarminBodyBattery, GarminOxygen}
 
 // needsDays tells whether the history of a kind ends where the list of days has
 // the first day with values of a watch.
 func (k GarminHealthKind) needsDays() bool { return k != GarminDaily && k != GarminWeight }
 
-// ByDay tells whether a kind takes one request for each day. Only days on which
-// the watch was worn are asked for, because Garmin answers with an older value for
-// any other day. So nothing of the kind is read without the list of days.
-func (k GarminHealthKind) ByDay() bool { return k == GarminFitnessAge }
+// ByDay tells whether a kind takes one request for each day. Only days for which
+// the list of days names a value are asked for. Garmin would also answer with an
+// older fitness age for a day without a watch. So nothing of the kind is read
+// without the list.
+func (k GarminHealthKind) ByDay() bool {
+	return k == GarminFitnessAge || k == GarminPulse || k == GarminOxygen
+}
 
 // The problems of a kind, next to GarminProblemUnavailable and
 // GarminProblemThrottled.

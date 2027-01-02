@@ -88,8 +88,9 @@ type garminHealthResponse struct {
 }
 
 func newGarminHealth(c *database.GarminConnection) []garminHealthResponse {
-	list := make([]garminHealthResponse, len(c.Health))
-	for i, h := range c.Health {
+	list := make([]garminHealthResponse, len(database.GarminHealthSwitches))
+	for i, kind := range database.GarminHealthSwitches {
+		h := c.HealthOf(kind)
 		list[i] = garminHealthResponse{Kind: h.Kind, Enabled: h.Enabled}
 		if !h.Enabled {
 			continue
@@ -365,7 +366,7 @@ func (h *Handler) PatchGarminConnection(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	for kind := range req.Health {
-		if !slices.Contains(database.GarminHealthKinds, kind) {
+		if !slices.Contains(database.GarminHealthSwitches, kind) {
 			writeInvalidGarminRequest(w, "health names an unknown kind")
 			return
 		}

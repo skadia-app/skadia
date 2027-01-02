@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"time"
@@ -26,25 +27,32 @@ const (
 	recentDays = database.GarminRecentDays
 	// otherDays are asked for to find out whether a failure is due to a day.
 	otherDays = 3
+	// The pulse ends before so many days in a row that have a resting one but no
+	// curve.
+	pulseGap = 30
+	// batteryChunks are the parts of a day of which Garmin names the lowest and
+	// highest body battery.
+	batteryChunks = 96
 )
 
 // healthStart is how far back the list of days and the weights are read.
 var healthStart = time.Date(2008, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // histories are read in this order: those that need few requests come first, those
-// with one for each day last.
-var histories = []database.GarminHealthKind{database.GarminDaily, database.GarminHRV, database.GarminSleep, database.GarminFitnessAge}
+// with one for each day last, as in GarminHealthKinds.
+var histories = []database.GarminHealthKind{database.GarminDaily, database.GarminHRV, database.GarminSleep,
+	database.GarminBodyBattery, database.GarminPulse, database.GarminOxygen, database.GarminFitnessAge}
 
 // daysPerRequest are the longest periods to ask for. Weights come at once. The history
 // of a kind with one request for each day goes back in steps of recentDays.
-var daysPerRequest = map[database.GarminHealthKind]int{database.GarminDaily: 365, database.GarminHRV: 365, database.GarminSleep: 31}
+var daysPerRequest = map[database.GarminHealthKind]int{database.GarminDaily: 365, database.GarminHRV: 365, database.GarminSleep: 31, database.GarminBodyBattery: 31}
 
 // healthDays is what a fetch knows about the days of the account.
 type healthDays struct {
 	zone  *time.Location
 	today time.Time // at midnight UTC, like all days here
-	// worn tells of every day in the lists read so far whether the watch was worn.
-	worn map[time.Time]bool
+	// listed are all days of the lists read so far.
+	listed map[time.Time]garmin.WatchDay
 }
 
 // healthRecord is one value or one set of values of a day.
@@ -116,7 +124,7 @@ func (p *pass) fetchHealth(ctx context.Context, kinds []database.GarminHealthKin
 		if err != nil {
 			return err
 		}
-		p.health = healthDays{zone: now.Location(), today: database.CalendarDay(now), worn: map[time.Time]bool{}}
+		p.health = healthDays{zone: now.Location(), today: database.CalendarDay(now), listed: map[time.Time]garmin.WatchDay{}}
 	}
 	for _, kind := range kinds {
 		if p.c.RecentDue(kind) {
@@ -209,7 +217,7 @@ func (p *pass) period(ctx context.Context, kind database.GarminHealthKind, first
 	})
 }
 
-// singleDays reads the worn days of a period that were not read yet, the newest
+// singleDays reads the days of a period that were not read yet, the newest
 // first, and notes each of them. If there are many, it ends with done being false
 // once the fetch ran long enough. The last day on which the watch was worn is read again
 // until there is a later one, because the watch can still send values for it.
@@ -217,7 +225,7 @@ func (p *pass) singleDays(ctx context.Context, kind database.GarminHealthKind, f
 	if listed, err := p.dayListed(ctx, p.health.today); err != nil || !listed {
 		return false, err
 	}
-	days, known, err := p.wornDays(ctx, first, last)
+	days, known, err := p.daysWith(ctx, kind, first, last)
 	if err != nil || !known {
 		return false, err
 	}
@@ -227,6 +235,9 @@ func (p *pass) singleDays(ctx context.Context, kind database.GarminHealthKind, f
 	for _, day := range days {
 		if many && time.Now().After(p.until) {
 			return false, nil
+		}
+		if ended, known, err := p.ended(ctx, kind, day); err != nil || !known || ended {
+			return ended, err
 		}
 		var part healthPart
 		if err := p.readDay(ctx, kind, day, &part); err != nil {
@@ -249,8 +260,8 @@ func (p *pass) singleDays(ctx context.Context, kind database.GarminHealthKind, f
 // wornAfter tells whether the lists read so far have a later day on which the watch
 // was worn.
 func (p *pass) wornAfter(day time.Time) bool {
-	for other, worn := range p.health.worn {
-		if worn && other.After(day) {
+	for other, d := range p.health.listed {
+		if d.Worn && other.After(day) {
 			return true
 		}
 	}
@@ -264,8 +275,8 @@ func (p *pass) add(h *database.GarminHealth, first, last time.Time, part healthP
 	if h.Kind != database.GarminDaily {
 		return
 	}
-	for day, worn := range p.health.worn {
-		if worn && !day.Before(first) && !day.After(last) {
+	for day, d := range p.health.listed {
+		if d.Worn && !day.Before(first) && !day.After(last) {
 			h.WornSince = earliest(h.WornSince, &day)
 		}
 	}
@@ -287,6 +298,11 @@ func (p *pass) history(ctx context.Context, kind database.GarminHealthKind) erro
 	end, step := p.historyEnd(kind), cmp.Or(daysPerRequest[kind], recentDays)
 	for !p.c.HealthOf(kind).Complete && time.Now().Before(p.until) {
 		last := p.c.HealthOf(kind).ReadBackTo.AddDate(0, 0, -1)
+		if ended, known, err := p.ended(ctx, kind, last); err != nil || !known {
+			return err
+		} else if ended {
+			return p.change(ctx, kind, func(h *database.GarminHealth) { h.Complete = true })
+		}
 		first := later(last.AddDate(0, 0, 1-step), end)
 		if done, err := p.period(ctx, kind, first, last, func(h *database.GarminHealth) {
 			h.WentBackTo(first)
@@ -310,6 +326,23 @@ func (p *pass) historyEnd(kind database.GarminHealthKind) time.Time {
 	return p.health.today
 }
 
+// ended tells whether Garmin has nothing of a kind for a day and before, although the
+// list of days goes on. That is so for the pulse, which Garmin keeps for some months
+// only. The days after this one were read already, so those before the first one with
+// a curve had none. known is false if the list of days cannot be read now.
+func (p *pass) ended(ctx context.Context, kind database.GarminHealthKind, day time.Time) (ended, known bool, err error) {
+	if kind != database.GarminPulse {
+		return false, true, nil
+	}
+	h, last := p.c.HealthOf(kind), p.health.today
+	if h.FirstDay != nil {
+		last = h.FirstDay.AddDate(0, 0, -1)
+	}
+	empty, known, err := p.daysWith(ctx, kind, day.AddDate(0, 0, 1), last)
+	empty = slices.DeleteFunc(empty, func(day time.Time) bool { return slices.ContainsFunc(h.SkippedDays, day.Equal) })
+	return len(empty) >= pulseGap, known, err
+}
+
 func later(a, b time.Time) time.Time {
 	if a.Before(b) {
 		return b
@@ -326,7 +359,7 @@ func (p *pass) readDay(ctx context.Context, kind database.GarminHealthKind, day 
 			return failed
 		}
 	}
-	others, err := p.othersThan(ctx, day)
+	others, err := p.othersThan(ctx, kind, day)
 	if err != nil {
 		return err
 	}
@@ -347,16 +380,16 @@ func (p *pass) readDay(ctx context.Context, kind database.GarminHealthKind, day 
 	return failed
 }
 
-// othersThan returns the days that tell whether a failure is due to a day: worn
-// ones about one, two and three months before it, near the start of the history
+// othersThan returns the days that tell whether a failure is due to a day: ones
+// with a value about one, two and three months before it, near the start of the history
 // also after it. It returns none if the list of days cannot be read now.
-func (p *pass) othersThan(ctx context.Context, day time.Time) (others []time.Time, err error) {
+func (p *pass) othersThan(ctx context.Context, kind database.GarminHealthKind, day time.Time) (others []time.Time, err error) {
 	const reach = otherDays*recentDays + recentDays/2
 	last := day.AddDate(0, 0, reach)
 	if last.After(p.health.today) {
 		last = p.health.today
 	}
-	worn, known, err := p.wornDays(ctx, day.AddDate(0, 0, -reach), last)
+	days, known, err := p.daysWith(ctx, kind, day.AddDate(0, 0, -reach), last)
 	if err != nil || !known {
 		return nil, err
 	}
@@ -364,7 +397,7 @@ func (p *pass) othersThan(ctx context.Context, day time.Time) (others []time.Tim
 		for i := 1; i <= otherDays && len(others) < otherDays; i++ {
 			near := day.AddDate(0, 0, direction*i*recentDays)
 			distance := func(d time.Time) time.Duration { return d.Sub(near).Abs() }
-			candidates := slices.DeleteFunc(slices.Clone(worn), func(d time.Time) bool { return distance(d) >= recentDays/2*24*time.Hour })
+			candidates := slices.DeleteFunc(slices.Clone(days), func(d time.Time) bool { return distance(d) >= recentDays/2*24*time.Hour })
 			if len(candidates) > 0 {
 				others = append(others, slices.MinFunc(candidates, func(a, b time.Time) int { return cmp.Compare(distance(a), distance(b)) }))
 			}
@@ -382,14 +415,25 @@ func aboutKind(err error) bool {
 	return ok && e.problem != "" && e.problem != database.GarminProblemThrottled
 }
 
-// wornDays returns the days of a period on which the watch was worn, the newest
-// first. known is false if the list of days cannot be read now.
-func (p *pass) wornDays(ctx context.Context, first, last time.Time) (days []time.Time, known bool, err error) {
+// daysWith returns the days of a period for which the list of days names a value of
+// a kind, for the fitness age any of a watch. The newest comes first. known is false
+// if the list cannot be read now.
+func (p *pass) daysWith(ctx context.Context, kind database.GarminHealthKind, first, last time.Time) (days []time.Time, known bool, err error) {
 	for day := last; !day.Before(first); day = day.AddDate(0, 0, -1) {
 		if listed, err := p.dayListed(ctx, day); err != nil || !listed {
 			return nil, false, err
 		}
-		if p.health.worn[day] {
+		d := p.health.listed[day]
+		named := d.Worn
+		switch kind {
+		case database.GarminPulse:
+			named = d.RestingPulse
+		case database.GarminBodyBattery:
+			named = d.BodyBattery
+		case database.GarminOxygen:
+			named = d.Oxygen
+		}
+		if named {
 			days = append(days, day)
 		}
 	}
@@ -399,7 +443,7 @@ func (p *pass) wornDays(ctx context.Context, first, last time.Time) (days []time
 // dayListed asks for the list with a day unless one was read already. It reports false
 // if that cannot be read now.
 func (p *pass) dayListed(ctx context.Context, day time.Time) (bool, error) {
-	if _, ok := p.health.worn[day]; ok {
+	if _, ok := p.health.listed[day]; ok {
 		return true, nil
 	}
 	if p.c.HealthOf(database.GarminDaily).Problem != "" {
@@ -505,6 +549,22 @@ func (p *pass) records(ctx context.Context, s *garminapi.Session, kind database.
 		return p.weightRecords(ctx, s, first, last, state)
 	case database.GarminFitnessAge:
 		return p.fitnessAgeRecords(ctx, s, first, state)
+	case database.GarminBodyBattery:
+		return p.bodyBatteryRecords(ctx, s, first, last)
+	case database.GarminPulse:
+		answer, err := s.HeartRate(ctx, first)
+		if err != nil {
+			return nil, err
+		}
+		samples, err := garmin.PulseOfDay(p.user, first, answer)
+		return p.curve(first, samples), unreadable(err)
+	case database.GarminOxygen:
+		answer, err := s.SpO2(ctx, first)
+		if err != nil {
+			return nil, err
+		}
+		samples, err := garmin.OxygenOfDay(p.user, first, answer)
+		return p.curve(first, samples), unreadable(err)
 	}
 	return nil, errors.New("unknown kind of health values")
 }
@@ -604,21 +664,63 @@ func (p *pass) fitnessAgeRecords(ctx context.Context, s *garminapi.Session, day 
 	return []healthRecord{{day: day, store: func(ctx context.Context) (bool, error) { return false, p.DB.UpsertHealthFitnessAge(ctx, v) }}}, nil
 }
 
-// list reads the list of days and notes on which of them the watch was worn.
+func (p *pass) bodyBatteryRecords(ctx context.Context, s *garminapi.Session, first, last time.Time) (records []healthRecord, err error) {
+	reports, err := s.BodyBattery(ctx, first, last, batteryChunks)
+	if err != nil {
+		return nil, err
+	}
+	// One day that cannot be read is left out. If there are more and no other day has
+	// values, the form of the answer is not the known one.
+	bad := 0
+	for _, r := range reports {
+		samples, err := garmin.BodyBatteryOfDay(p.user, r)
+		if err != nil {
+			bad++
+			records = append(records, healthRecord{day: parseDay(r.Date), err: err})
+		}
+		records = append(records, p.curve(parseDay(r.Date), samples)...)
+	}
+	if bad > 1 && bad == len(records) {
+		return nil, unreadable(records[0].err)
+	}
+	return records, nil
+}
+
+// unreadable says of an error in the values of an answer that the answer has not the
+// known form.
+func unreadable(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: %w", garminapi.ErrUnexpected, err)
+}
+
+// curve makes a record of the samples of a day, none if it has no samples.
+func (p *pass) curve(day time.Time, samples []model.MonitoringSample) []healthRecord {
+	if len(samples) == 0 {
+		return nil
+	}
+	return []healthRecord{{day: day, store: func(ctx context.Context) (bool, error) {
+		_, err := p.DB.SupplementMonitoringSamples(ctx, p.user, samples)
+		return false, err
+	}}}
+}
+
+// list reads the list of days and notes which values of a watch they have.
 func (p *pass) list(ctx context.Context, s *garminapi.Session, first, last time.Time, each func(garminapi.DailySummary)) error {
 	list, err := s.DailySummaries(ctx, first, last)
 	if err != nil {
 		return err
 	}
 	for day := last; !day.Before(first); day = day.AddDate(0, 0, -1) {
-		p.health.worn[day] = false
+		p.health.listed[day] = garmin.WatchDay{}
 	}
 	if list == nil {
 		return nil
 	}
 	for _, d := range list.Data {
-		if garmin.Worn(d) {
-			p.health.worn[parseDay(d.CalendarDate)] = true
+		if w := garmin.WatchDayOf(d); w.Worn {
+			p.health.listed[parseDay(d.CalendarDate)] = w
 		}
 		if each != nil {
 			each(d)
