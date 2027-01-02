@@ -13,6 +13,7 @@ FORCED = 30 * RATE  # From here on something is always cut off.
 FORCED_FROM = 20 * RATE
 EDGE = RATE // 4  # Silence kept around speech for the recognition.
 WINDOW = RATE // 4
+DIVISIBLE = 4 * RATE  # Shorter speech is not worth a second try in halves.
 
 
 class Segment(NamedTuple):
@@ -49,6 +50,15 @@ def choose_cut(pcm: np.ndarray, speech: list[Segment], final: bool) -> int:
     # stays below the limit, so a backlog always shrinks.
     silence = max(0, speech[0].start - KEEP)
     return quietest(pcm, FORCED_FROM, FORCED) if total - silence >= FORCED else silence
+
+
+def halves(pcm: np.ndarray) -> list[np.ndarray]:
+    """Two parts, neither shorter than a third, or none if it is too short."""
+    total = len(pcm)
+    if total < DIVISIBLE:
+        return []
+    middle = quietest(pcm, total // 3, total * 2 // 3)
+    return [pcm[:middle], pcm[middle:]]
 
 
 def spoken_part(pcm: np.ndarray, speech: list[Segment], cut: int) -> np.ndarray:

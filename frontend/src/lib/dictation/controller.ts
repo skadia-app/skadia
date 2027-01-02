@@ -41,6 +41,8 @@ export type Notice =
   | { kind: 'microphone'; problem: MicrophoneProblem }
   | { kind: 'silence' }
   | { kind: 'off' }
+  /** Words are missing in the text. */
+  | { kind: 'incomplete' }
   /** The audio is still there. */
   | { kind: 'unfinished'; failure: 'tooSlow' | 'behind' | 'failed'; retry: () => void }
   /** Text that found no place in its field. */
@@ -61,6 +63,8 @@ interface Entry extends Dictation {
   transcriber: Transcriber
   closeMicrophone: (() => void) | null
   inserted: boolean
+  /** Words are missing in what was recognized after the stop. */
+  incomplete: boolean
   leftover: string[]
   /** Settles when nothing more will come. True if all text is in the field. */
   done: Promise<boolean>
@@ -161,6 +165,11 @@ export class DictationController {
       transcriber: new Transcriber({
         recognize: this.ports.recognize,
         onText: text => this.write(entry, text),
+        onIncomplete: () => {
+          // Whoever goes on after the notice knows about it.
+          if (entry.phase === 'recognizing') entry.incomplete = true
+          this.ports.notify({ kind: 'incomplete' })
+        },
         onSilence: () => {
           this.ports.notify({ kind: 'silence' })
           this.stop(entry)
@@ -170,6 +179,7 @@ export class DictationController {
       }),
       closeMicrophone: null,
       inserted: false,
+      incomplete: false,
       leftover: [],
       done,
       settle,
@@ -195,7 +205,7 @@ export class DictationController {
   }
 
   private conclude(entry: Entry, recognized: boolean): void {
-    this.remove(entry, recognized && entry.leftover.length === 0)
+    this.remove(entry, recognized && !entry.incomplete && entry.leftover.length === 0)
     if (entry.leftover.length > 0) this.ports.notify({ kind: 'leftover', text: entry.leftover.join(' ') })
   }
 

@@ -236,9 +236,10 @@ describe('availability', () => {
     expect(screen.getAllByRole('button', { name: 'Diktieren' })).toHaveLength(2)
   })
 
-  it('says that the microphone needs HTTPS', async () => {
+  it.each(['ready', 'missing'] as const)('says that the microphone needs HTTPS when the model is %s', async state => {
     mocks.allowed.mockReturnValue(false)
-    await show()
+    await show(state)
+    expect(mocks.prepareSpeech).not.toHaveBeenCalled()
     expect(
       screen.getAllByRole('button', { name: 'Der Browser gibt das Mikrofon nur über HTTPS oder auf localhost frei.' }),
     ).toHaveLength(2)
@@ -390,6 +391,26 @@ describe('sending to the assistant while dictation runs', () => {
     await wait(1_000)
     expect(onSend).toHaveBeenCalledExactlyOnceWith('Erster Teil Hallo.', 'one')
     expect(chat()).toHaveValue('')
+  })
+
+  it('keeps the message for another look when words are missing', async () => {
+    mocks.recognizeSpeech.mockImplementation(async (pcm: Int16Array): Promise<Recognized> => {
+      const speech = pcm.length > 0
+      return { text: speech ? 'Hal' : '', samples: pcm.length, speech, incomplete: speech }
+    })
+    await dictate()
+    enter()
+    await wait(1_000)
+    expect(onSend).not.toHaveBeenCalled()
+    expect(chat()).toHaveValue('Erster Teil Hal')
+    const title = 'Ein Teil der Aufnahme wurde nicht erkannt. Prüfe den Text.'
+    // Later hints must not replace it.
+    expect(mocks.addToast).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ title, duration: 0, group: 'dictation-incomplete' }),
+    )
+    enter()
+    await wait()
+    expect(onSend).toHaveBeenCalledExactlyOnceWith('Erster Teil Hal', 'one')
   })
 
   it('gives the message back with the last words when it could not be sent', async () => {

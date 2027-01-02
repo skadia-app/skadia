@@ -107,7 +107,7 @@ func TestRecognizeSpeechHandler(t *testing.T) {
 		code               string
 		asked              int
 	}{
-		{"text", "large", "?language=fr&final=1", ml.SpeechMaxBytes, 200, `{"text":"private words","samples":640000,"speech":true}`, 200, `"text":"private words"`, 1},
+		{"text", "large", "?language=fr&final=1", ml.SpeechMaxBytes, 200, `{"text":"private words","samples":640000,"speech":true,"incomplete":true}`, 200, `"incomplete":true`, 1},
 		{"automatic language", "large", "", 0, 200, `{"text":"","samples":0,"speech":false}`, 200, `"speech":false`, 1},
 		{"too large", "large", "", ml.SpeechMaxBytes + 1, 200, ``, 413, "speech_too_large", 0},
 		{"half a sample", "large", "", 3, 200, ``, 400, "speech_invalid", 0},

@@ -17605,6 +17605,7 @@
       "broken": "Non è stato possibile avviare la registrazione."
     },
     "silence": "Registrazione terminata perché nessuno ha parlato per un minuto.",
+    "incomplete": "Una parte della registrazione non è stata riconosciuta. Rileggi il testo.",
     "off": "La dettatura è stata disattivata. La registrazione è terminata.",
     "unfinished": {
       "tooSlow": "Il server è troppo lento per il modello scelto. La tua registrazione c’è ancora.",

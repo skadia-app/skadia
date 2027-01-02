@@ -23,14 +23,14 @@ func speechServer(t *testing.T, status int, body string, check func(*http.Reques
 }
 
 func TestRecognizeSpeech(t *testing.T) {
-	client := speechServer(t, http.StatusOK, `{"text":"Synthetic words","samples":2,"speech":true}`, func(r *http.Request) {
+	client := speechServer(t, http.StatusOK, `{"text":"Synthetic words","samples":2,"speech":true,"incomplete":true}`, func(r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if got := r.Method + " " + r.URL.RequestURI(); got != "POST /speech/recognize?final=1&language=de&model=nano" || string(body) != "abcd" {
 			t.Errorf("request %s with %d bytes", got, len(body))
 		}
 	})
 	got, err := client.RecognizeSpeech(t.Context(), "nano", "de", true, []byte("abcd"))
-	if err != nil || got != (SpeechText{Text: "Synthetic words", Samples: 2, Speech: true}) {
+	if err != nil || got != (SpeechText{Text: "Synthetic words", Samples: 2, Speech: true, Incomplete: true}) {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 	client = speechServer(t, http.StatusOK, `{"text":"Synthetic words","samples":2,"speech":true}`, nil)

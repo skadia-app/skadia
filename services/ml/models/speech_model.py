@@ -6,6 +6,7 @@ Neither audio nor text may reach the standard error output, which is logged.
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 if __name__ == "__main__":
@@ -38,7 +39,7 @@ def _serve(model_path: str, vad_path: str, parent: int, device: str = "") -> Non
         import numpy as np
         import transcribe_cpp as library
 
-        from models.speech_cut import Segment, choose_cut, spoken_part
+        from models.speech_cut import Segment, choose_cut, halves, spoken_part
 
         library.set_log_callback(lambda *_: None)
         vad = library.Model(vad_path, backend="cpu").vad_session(n_threads=1)
@@ -53,6 +54,31 @@ def _serve(model_path: str, vad_path: str, parent: int, device: str = "") -> Non
         else:
             model = library.Model(model_path, backend="cpu")
         session = model.session(n_threads=threads())
+
+        def run(pcm: np.ndarray, language: str | None) -> tuple[str, bool]:
+            """Text, and whether some of it is missing."""
+            try:
+                return session.run(pcm, language=language).text, False
+            except library.OutputTruncated as exc:
+                return exc.partial_result.text, True
+
+        def recognize(pcm: np.ndarray, language: str | None, seconds: float) -> tuple[str, bool]:
+            """The same, with a second try in halves if that fits into the time."""
+            started = time.monotonic()
+            text, incomplete = run(pcm, language)
+            # The text got too long or kept repeating itself. The same audio ends
+            # the same way again, shorter parts often do not.
+            parts = halves(pcm) if incomplete else []
+            whole = time.monotonic() - started
+            if not parts or 3 * whole > seconds:
+                return text, incomplete
+            text, incomplete = run(parts[0], language)
+            spent = time.monotonic() - started
+            if spent + (spent - whole) > seconds:
+                return text, True  # The other half could take as long.
+            rest, missing = run(parts[1], language)
+            return " ".join(filter(None, (text, rest))), incomplete or missing
+
         output.write(b"R" + (name.encode() + b"\n" if device else b""))
         output.flush()
         while line := sys.stdin.buffer.readline():
@@ -62,13 +88,10 @@ def _serve(model_path: str, vad_path: str, parent: int, device: str = "") -> Non
             speech = [Segment(s.start_sample, s.end_sample) for s in vad.run(pcm).segments] if len(pcm) else []
             cut = choose_cut(pcm, speech, request["final"])
             spoken = spoken_part(pcm, speech, cut)
-            text, truncated = "", False
+            text, incomplete = "", False
             if len(spoken):
-                try:
-                    text = session.run(spoken, language=request["language"]).text
-                except library.OutputTruncated as exc:
-                    text, truncated = exc.partial_result.text, True
-            answer = {"text": text, "samples": cut, "speech": bool(len(spoken)), "truncated": truncated}
+                text, incomplete = recognize(spoken, request["language"], request["seconds"])
+            answer = {"text": text, "samples": cut, "speech": bool(len(spoken)), "incomplete": incomplete}
             answer = json.dumps(answer).encode()
             output.write(b"V" + len(answer).to_bytes(4, "little") + answer)
             output.flush()
