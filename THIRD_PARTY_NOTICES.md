@@ -108,7 +108,14 @@ Important limitations:
 - The ML service downloads model weights at runtime; they are not part of the
   repository. The ONNX export `upshift/siglip2-so400m-patch14-384-onnx`
   and its base model `google/siglip2-so400m-patch14-384` list Apache-2.0 on
-  their model cards.
+  their model cards. The speech recognition models
+  `handy-computer/cohere-transcribe-2.0-gguf` and
+  `handy-computer/cohere-transcribe-2.0-nano-gguf` list Apache-2.0, the voice
+  detection model `handy-computer/silero-vad-v6.2-gguf` lists MIT.
+- With a graphics card, the ML service also downloads an eleven-second excerpt
+  of [John F. Kennedy's inaugural address](https://commons.wikimedia.org/wiki/File:JFK_inaugural_address.ogg)
+  from 1961 to check the card. The speech is in the public domain as a work of
+  the U.S. federal government. The repository it comes from is MIT licensed.
 
 ## Runtime Images
 

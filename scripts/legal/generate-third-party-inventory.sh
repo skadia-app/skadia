@@ -207,6 +207,7 @@ LICENSE_OVERRIDES = {
     "onnxruntime": "MIT",
     "onnxruntime-ep-webgpu": "MIT",
     "tokenizers": "Apache-2.0",
+    "transcribe-cpp": "MIT",
     "Pillow": "MIT-CMU",
     "pillow-heif": "BSD-3-Clause; package metadata also lists bundled-license files",
     "pillow-jxl-plugin": "GPL-3.0-only",
@@ -294,6 +295,8 @@ rows = [
     ("Copernicus GLO-30 DEM", "Elevation data for DEM import and BRouter/HGT conversion", "scripts/dem-download-glo30.sh; scripts/dem-download-all-regions.sh", "Downloaded runtime data is not committed; source is Copernicus GLO-30 via AWS Open Data mirror."),
     ("Nominatim / Photon", "Optional external geocoding fallback", "services/api/internal/migrate/migrations/000300_reverse_geocode_cache_and_fallback_settings.up.sql", "Only used when configured; operators must comply with provider terms and rate limits."),
     ("Model upshift/siglip2-so400m-patch14-384-onnx", "Image and text embeddings in the ML service", "services/ml/models/model_files.py", "Model weights under Apache-2.0 (model card); downloaded at runtime, not committed."),
+    ("Models handy-computer/cohere-transcribe-2.0-gguf, cohere-transcribe-2.0-nano-gguf and silero-vad-v6.2-gguf", "Speech recognition in the ML service", "services/ml/models/speech_process.py", "Model weights under Apache-2.0 (speech recognition) and MIT (voice detection) per model card; downloaded at runtime, not committed."),
+    ("Recording of John F. Kennedy's inaugural address (1961)", "Test recording for speech recognition on a graphics card", "services/ml/models/speech_process.py", "Public domain as a work of the U.S. federal government (https://commons.wikimedia.org/wiki/File:JFK_inaugural_address.ogg); downloaded at runtime from an MIT-licensed repository, not committed."),
     ("OpenFreeMap", "Hosted vector basemap styles (dark), tiles, sprites, and fonts", "services/api/internal/migrate/migrations/000390_map_layers_openfreemap_dark.up.sql; services/api/internal/middleware/security.go", "Keyless external style and tile service; preserves OpenFreeMap, OpenMapTiles, and OpenStreetMap attribution."),
 ]
 for row in rows:

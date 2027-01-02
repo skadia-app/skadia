@@ -1,6 +1,7 @@
-"""Verified SigLIP2 files. Each set can be installed and used independently."""
+"""Verified model files. Each set can be installed and used independently."""
 
 import asyncio
+import contextlib
 import errno
 import fcntl
 import hashlib
@@ -55,11 +56,13 @@ class ModelFiles:
         source: str = SOURCE,
         *,
         on_ready: Callable[[], None] | None = None,
+        automatic: bool = True,
     ) -> None:
         self.directory = directory
         self.files = files
         self.source = source
         self.on_ready = on_ready
+        self.automatic = automatic  # Download whenever the files are needed, or only on request.
         self.ready = asyncio.Event()
         self.checked = asyncio.Event()
         self.reason = ""
@@ -67,12 +70,36 @@ class ModelFiles:
         self._task: asyncio.Task | None = None
         self._closing = threading.Event()
         self._advanced = False
+        self._wanted = False
 
     @property
     def loading(self) -> bool:
         return self._task is not None and not self._task.done()
 
+    @property
+    def size(self) -> int:
+        return sum(size for size, _ in self.files.values())
+
+    def present(self) -> int:
+        """Bytes on disk, also while another container downloads. Checks no content."""
+        total = 0
+        for name, (size, _) in self.files.items():
+            for path in (self.directory / name, self._partial(name)):
+                with contextlib.suppress(OSError):
+                    total += min(size, path.stat().st_size)
+                    break
+        return total
+
+    def _partial(self, name: str) -> Path:
+        return self.directory / f".{name}.part"
+
     def request(self) -> None:
+        """Check the files and download what is missing."""
+        self._wanted = True
+        self.check()
+
+    def check(self) -> None:
+        """Check files that are already there. Never downloads anything."""
         if not self.loading and not self.ready.is_set():
             self._closing.clear()
             self.checked.clear()
@@ -87,13 +114,17 @@ class ModelFiles:
             except OSError:
                 pass  # The background task reports and retries storage errors.
             self.ready.clear()
-        self.request()
+        if self.automatic:
+            self.request()
+        else:
+            self.check()
         await self.checked.wait()
         return self.ready.is_set()
 
     async def close(self) -> None:
         # Hashing runs in a thread, which cancelling the task does not end.
         self._closing.set()
+        self._wanted = False
         if self.loading:
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
@@ -139,6 +170,9 @@ class ModelFiles:
                     self.checked.set()
                     return
                 self.checked.set()
+                if not self._wanted:
+                    self.reason = ""
+                    return
                 if monotonic() >= retry_at:
                     await self._install()
                     continue
@@ -152,6 +186,8 @@ class ModelFiles:
                         delay = RETRY_SECONDS
                     retry_at = monotonic() + delay
                     delay = min(900, delay * 2)
+                if not self._wanted:
+                    return
             # Another container or an operator may have supplied the files.
             await asyncio.sleep(POLL_SECONDS)
 
@@ -174,7 +210,7 @@ class ModelFiles:
                     await self._download(path, name)
 
     async def _download(self, path: Path, name: str) -> None:
-        partial = self.directory / f".{name}.part"
+        partial = self._partial(name)
         size, _ = self.files[name]
         self._advanced = False
         start = offset = partial.stat().st_size if partial.exists() else 0

@@ -22,7 +22,7 @@ from PIL import Image
 from tokenizers import Tokenizer, models
 
 from api.embed import TextEmbedRequest, embed_text_endpoint
-from models import clip, image_process, onnx_model
+from models import clip, image_process, model_process, onnx_model
 from models.image_process import ImageProcess, normalized
 from models.model_files import TEXT, TOKENIZER, VISION, ModelFiles
 from models.onnx_model import DIM, RGB_BYTES
@@ -183,7 +183,7 @@ async def test_text_files_are_local_or_request_returns_immediately(tmp_path, mon
 
 
 async def test_image_process_sleeps_only_between_photos(worker, monkeypatch):
-    monkeypatch.setattr(image_process, "IDLE_SECONDS", 0.05)
+    monkeypatch.setattr(model_process, "IDLE_SECONDS", 0.05)
     monkeypatch.setenv("DATABASE_URL", "synthetic")
     monkeypatch.setenv("NATS_URL", "synthetic")
     assert worker.status() == {"state": "idle"}
@@ -237,7 +237,7 @@ async def test_crash_hang_pause_and_recovery(worker, monkeypatch):
         assert worker.accepting == (attempt < 2)
     assert worker.status() == {"state": "failed", "reason": "runtime"}
     assert not await worker.before_fetch()
-    monkeypatch.setattr(image_process, "monotonic", lambda: worker._retry_at + 1)
+    monkeypatch.setattr(model_process, "monotonic", lambda: worker._retry_at + 1)
     assert await worker.before_fetch()
     async with worker.photo():
         await worker.embed([bytes(RGB_BYTES)])
@@ -265,7 +265,7 @@ async def test_start_timeout_pauses_and_reaps(worker, monkeypatch):
 async def test_unreapable_replacement_blocks_further_starts(worker, monkeypatch):
     # SIGKILL cannot be suppressed by a normal process. Model a blocked
     # kernel wait: a stand-in hides the exit of the child it stands for.
-    monkeypatch.setattr(image_process, "STOP_SECONDS", 0.02)
+    monkeypatch.setattr(model_process, "STOP_SECONDS", 0.02)
 
     async def hang():
         async with worker.photo():

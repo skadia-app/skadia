@@ -1,9 +1,6 @@
 """Model I/O shared by the service and its isolated image subprocess."""
 
-import ctypes
 import os
-import re
-import signal
 import sys
 from collections import Counter
 from pathlib import Path
@@ -11,6 +8,12 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     import onnxruntime
+
+if __name__ == "__main__":
+    # Isolated mode leaves the directory of the service out of the search path.
+    sys.path.append(str(Path(__file__).resolve().parents[1]))
+
+from models import isolated  # noqa: E402
 
 # Read once when the runtime loads. Its disable_telemetry_events() comes too late
 # to stop the start event. Set here because the image subprocess starts with an
@@ -28,44 +31,6 @@ def session(path: Path) -> "onnxruntime.InferenceSession":
     return ort.InferenceSession(path, providers=["CPUExecutionProvider"])
 
 
-def _card_name(vendor: str, device: str) -> str:
-    # PCI names come from the image, never from driver error messages.
-    brand = {"1002": "AMD", "8086": "Intel"}[vendor]
-    database = Path("/usr/share/misc/pci.ids")
-    if database.is_file():
-        with database.open(errors="replace") as lines:
-            in_vendor = False
-            for line in lines:
-                if line[:1].isalnum():
-                    if in_vendor:
-                        break
-                    in_vendor = line.startswith(vendor + " ")
-                if in_vendor and line.startswith("\t" + device + " "):
-                    return f"{brand} {line[5:].strip()}"[:120]
-    return f"{brand} {device}"
-
-
-def _select_card(device: str) -> tuple[str, str]:
-    if not re.fullmatch(r"/dev/dri/renderD[0-9]+", device) or not Path(device).is_char_device():
-        raise PermissionError("Invalid render device")
-    with open(device, "r+b", buffering=0):
-        pass
-    card = Path("/sys/class/drm") / Path(device).name / "device"
-    vendor = card.joinpath("vendor").read_text().strip().removeprefix("0x")
-    if vendor not in {"1002", "8086"}:
-        raise PermissionError("Unsupported render device")
-    pci = card.resolve(strict=True).name
-    # The plugin enumerates adapters independently of the runtime. Expose
-    # only the chosen PCI device and only hardware drivers to that enumeration.
-    os.environ["DRI_PRIME"] = "pci-" + pci.replace(":", "_").replace(".", "_") + "!"
-    drivers = Path("/usr/share/vulkan/icd.d")
-    manifests = sorted(drivers.glob("radeon_icd*.json" if vendor == "1002" else "intel*_icd*.json"))
-    if not manifests:
-        raise PermissionError("No matching Vulkan driver")
-    os.environ["VK_DRIVER_FILES"] = os.pathsep.join(map(str, manifests))
-    return pci, _card_name(vendor, card.joinpath("device").read_text().strip().removeprefix("0x"))
-
-
 def _check_assignment(model: "onnxruntime.InferenceSession", provider: str) -> None:
     # For the pinned graph only shape construction may stay on the CPU.
     assigned: Counter[str] = Counter()
@@ -80,7 +45,7 @@ def _check_assignment(model: "onnxruntime.InferenceSession", provider: str) -> N
 
 
 def _gpu_session(path: Path, device: str) -> tuple["onnxruntime.InferenceSession", str]:
-    pci, name = _select_card(device)
+    pci, name = isolated.select_card(device)
     import onnxruntime as ort
     import onnxruntime_ep_webgpu as plugin
 
@@ -96,46 +61,16 @@ def _gpu_session(path: Path, device: str) -> tuple["onnxruntime.InferenceSession
     options.add_provider_for_devices([candidate], {"adapterIndex": "0"})
     model = ort.InferenceSession(path, sess_options=options, enable_fallback=False)
     _check_assignment(model, provider)
-    descriptors = (p.resolve() for p in Path("/proc/self/fd").iterdir())
-    opened = {p for p in descriptors if p.name.startswith("renderD")}
-    if opened != {Path(device)}:
-        raise PermissionError("Unexpected render device")
+    isolated.check_opened_card(device)
     return model, name
 
 
-def _failure(exc: Exception) -> bytes:
-    message = str(exc).lower().replace("_", " ")
-    if isinstance(exc, OSError):
-        return b"access"
-    if isinstance(exc, MemoryError) or any(
-        t in message
-        for t in (
-            "out of memory",
-            "out of device memory",
-            "bad alloc",
-            "outofmemory",
-            "failed to allocate",
-            "failed to create gpu buffer",
-            "memory allocation failed",
-        )
-    ):
-        return b"memory"
-    return b"check" if isinstance(exc, ValueError) else b"unknown"
-
-
 def _serve(path: Path, parent: int, device: str = "") -> None:
-    # Linux containers: kill even during native startup or a hung inference.
-    # Check for parent death in the gap between exec and prctl as well.
-    if sys.platform == "linux":
-        pr_set_pdeathsig = 1
-        if ctypes.CDLL(None).prctl(pr_set_pdeathsig, signal.SIGKILL, 0, 0, 0) != 0 or os.getppid() != parent:
-            sys.exit(1)
+    isolated.die_with_parent(parent)
 
     import numpy as np
 
-    # Reserve the pipe for frames, even if a native library writes to stdout.
-    output = os.fdopen(os.dup(1), "wb")
-    os.dup2(2, 1)
+    output = isolated.reserve_output()
     try:
         if device:
             model, name = _gpu_session(path, device)
@@ -156,7 +91,7 @@ def _serve(path: Path, parent: int, device: str = "") -> None:
             output.flush()
     except Exception as exc:
         if device:
-            output.write(b"E" + _failure(exc) + b"\n")
+            output.write(b"E" + isolated.failure(exc) + b"\n")
             output.flush()
         raise
 

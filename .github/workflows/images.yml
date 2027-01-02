@@ -331,6 +331,9 @@ jobs:
           import onnxruntime_ep_webgpu as plugin
           ort.register_execution_provider_library("webgpu", plugin.get_library_path())
           print(plugin.get_ep_name(), [device.ep_name for device in ort.get_ep_devices()])
+          import transcribe_cpp
+          assert transcribe_cpp.native_provider() and [d.kind for d in transcribe_cpp.backends()] == ["cpu"]
+          assert list(Path(transcribe_cpp.library_path()).parent.glob("*vulkan*")), "no Vulkan support"
           ctypes.CDLL("libvulkan.so.1")
           for driver in ("radeon_icd*.json", "intel*_icd*.json"):
               assert list(Path("/usr/share/vulkan/icd.d").glob(driver)), driver
