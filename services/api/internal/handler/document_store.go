@@ -23,7 +23,8 @@ type uploadedDocument struct {
 
 // storeUploadedDocument stores the document of an uploaded file and, if process
 // is set, the text of a PDF. It alone decides whether the document service
-// evaluates the PDF. On an error the file is left to the caller.
+// evaluates the PDF, which never happens to a receipt that a program recorded.
+// On an error the file is left to the caller.
 func (h *Handler) storeUploadedDocument(ctx context.Context, doc *model.GearDocument, file shadowfs.FileRecord, data []byte, process bool) (*uploadedDocument, error) {
 	process = process && doc.ContentType == "application/pdf"
 	out := &uploadedDocument{file: file, evaluate: process && h.DocumentUploadedPublisher != nil &&
@@ -36,7 +37,12 @@ func (h *Handler) storeUploadedDocument(ctx context.Context, doc *model.GearDocu
 		doc.FileID = &file.ID
 	}
 	var err error
-	if out.GearDocument, err = h.DB.InsertGearDocument(ctx, doc); err != nil {
+	if out.evaluate {
+		out.GearDocument, out.evaluate, err = h.DB.InsertEvaluatedDocument(ctx, doc)
+	} else {
+		out.GearDocument, err = h.DB.InsertGearDocument(ctx, doc)
+	}
+	if err != nil {
 		return nil, err
 	}
 	if process {

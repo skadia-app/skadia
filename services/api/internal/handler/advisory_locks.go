@@ -35,7 +35,7 @@ package handler
 //	database/stream_rewrite.go                  | derived: hashtextextended('activity_postprocess:'||id, 0) | per-activity postprocess / fusion cleanup / delete serialization (outer)
 //	database/stream_rewrite.go                  | derived: hashtextextended('activity_streams:'||id, 0)     | per-activity stream rewrite / delete serialization (inner, tx-scoped)
 //	database/gdpr_lock.go (userPurgeLockKey)    | derived: hashtextextended('gdpr_purge:'||userID, 0)      | per-user GDPR purge (exclusive), hotfolder setup, file claims and import runs of external programs (shared), session-level. External writes take it shared per transaction (TrySharePurgeLockTx)
-//	database/agent_import_attempts.go           | derived: hashtextextended('agent_import_origins:'||userID, 0) | per-user changes of imports of external programs (tx-scoped; after the multisport lock, before tags, activities and the GPX lock)
+//	database/agent_import_attempts.go           | derived: hashtextextended('agent_import_origins:'||userID, 0) | per-user changes of imports of external programs (tx-scoped; after the multisport lock, before the workshop, tags, activities and the GPX lock). Receipts are decided and uploaded documents that will be evaluated are stored under it
 //	database/agent_import_attempts.go           | derived: hashtextextended('agent_import_run:'||userID, 0)     | one run per user processes these imports (session-level; decides on the locked connection)
 //	database/map_layers_db.go                   | derived: hashtextextended('user_map_layers:'||userID, 0) | per-user limit of own map layers
 //	osm/pipeline.go                             | derived: int64(fnv32a(regionID))           | per-OSM-region import serialization

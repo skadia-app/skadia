@@ -59,6 +59,10 @@ func (db *DB) GearDocumentByHashAndComponent(ctx context.Context, userID, hash, 
 // currency set for the account; without one it stays unknown. The equipment,
 // part or service entry it belongs to must be one the account still uses.
 func (db *DB) InsertGearDocument(ctx context.Context, doc *model.GearDocument) (*model.GearDocument, error) {
+	return insertGearDocument(ctx, db.Pool, doc)
+}
+
+func insertGearDocument(ctx context.Context, q Querier, doc *model.GearDocument) (*model.GearDocument, error) {
 	processingStatus := doc.ProcessingStatus
 	if processingStatus == "" {
 		processingStatus = "idle"
@@ -66,7 +70,7 @@ func (db *DB) InsertGearDocument(ctx context.Context, doc *model.GearDocument) (
 	// Lock the subject in the same statement as the insert. A merge or
 	// conversion that committed after the upload started must not leave a new
 	// link behind.
-	created, err := scanGearDocument(db.Pool.QueryRow(ctx, `
+	created, err := scanGearDocument(q.QueryRow(ctx, `
 		INSERT INTO gear_documents (user_id, gear_id, component_id, service_event_id, doc_type, title, original_filename, content_type, file_size_bytes, file_hash, file_id, document_date, document_amount, document_currency, processing_status)
 		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::date, $13,
 		       COALESCE($14, (SELECT currency FROM users WHERE id = $1 AND $13::numeric IS NOT NULL)), $15

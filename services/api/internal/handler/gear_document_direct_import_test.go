@@ -17,6 +17,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -337,6 +340,27 @@ func TestUploadGearPDFTracksProcessingImportLogWhenDocumentEventIsPublished(t *t
 	if logStatus != "processing" || importType != "document" || targetType != "gear_document" || targetID != response.ID || markdownStatus != "pending" {
 		t.Fatalf("gear pdf import_log = status %q type %q target_type %q target_id %q markdown_step %q, want processing/document/gear_document/%s/pending",
 			logStatus, importType, targetType, targetID, markdownStatus, response.ID)
+	}
+}
+
+// The service would propose the costs of a receipt again that a program recorded.
+func TestUploadRecordedReceiptIsNotEvaluated(t *testing.T) {
+	enableMLServiceForTest(t)
+	pool := testdb.Open(t)
+	strictPool, accounts := strict.Open(t)
+	userID := insertTestUser(t, pool)
+	gearID := insertTestGear(t, pool, userID, "Test Bike", "bike", "bike")
+	pdf := []byte("%PDF-1.4\n%%EOF\n")
+	if _, err := pool.Exec(t.Context(), `INSERT INTO agent_import_origins (user_id, kind, source, external_id, access_id, file_hash, target_id, target_own, end_reason, entries)
+		VALUES ($1, 'receipt', 'example shop', '1', gen_random_uuid(), encode(sha256($2), 'hex'), gen_random_uuid(), true, 'done', '[]')`, userID, pdf); err != nil {
+		t.Fatal(err)
+	}
+	pub := &recordingDocumentPublisher{}
+	h := &Handler{DB: &database.DB{Pool: strictPool, Accounts: accounts}, ShadowFS: newActivityPhotoStorageTestFS(t, strictPool), DocumentUploadedPublisher: pub}
+	rr, req := httptest.NewRecorder(), newGearDocumentUploadRequest(t, userID, gearID, "receipt.pdf", "application/pdf", pdf, "receipt")
+	h.UploadGearDocument(rr, req.WithContext(dbaccount.As(req.Context(), userID)))
+	if rr.Code != http.StatusCreated || len(pub.events) != 0 || strings.Contains(rr.Body.String(), "pending") {
+		t.Errorf("status %d, %d evaluations: %s", rr.Code, len(pub.events), rr.Body)
 	}
 }
 
