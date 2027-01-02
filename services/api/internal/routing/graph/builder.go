@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/paulmach/orb"
 	"github.com/paulmach/orb/encoding/wkb"
@@ -307,6 +308,29 @@ const waysQuery = `
 	FROM osm_ways
 	WHERE highway != 'construction'`
 
+// mtbRouteWays returns the ways of the signposted mountain bike routes that
+// touch the bounding box. Like the other route memberships they only count when
+// route and member come from the same source.
+func mtbRouteWays(ctx context.Context, pool *pgxpool.Pool, bbox *[4]float64) (map[int64]bool, error) {
+	rows, err := pool.Query(ctx, `
+		SELECT DISTINCT m.way_osm_id
+		FROM osm_routes r
+		JOIN osm_route_members m ON m.route_osm_id = r.osm_id AND m.source_region = r.source_region
+		WHERE r.route = 'mtb'`+bboxWhereClause(bbox))
+	if err != nil {
+		return nil, fmt.Errorf("mountain bike routes: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return nil, fmt.Errorf("mountain bike routes: %w", err)
+	}
+	ways := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		ways[id] = true
+	}
+	return ways, nil
+}
+
 // StreamTopology streams ways from PostGIS in two passes and builds a compact
 // topology with transfer-node elimination (TNE).
 //
@@ -430,6 +454,11 @@ func StreamTopology(ctx context.Context, pool *pgxpool.Pool, totalWays int64,
 		return 0, false
 	}
 
+	mtbRoutes, err := mtbRouteWays(ctx, pool, bbox)
+	if err != nil {
+		return nil, err
+	}
+
 	pass2Query := waysQuery + bboxWhereClause(bbox)
 	rows2, err := pool.Query(ctx, pass2Query)
 	if err != nil {
@@ -486,6 +515,7 @@ func StreamTopology(ctx context.Context, pool *pgxpool.Pool, totalWays int64,
 			Oneway: oneway, OnewayBicycle: onewayBicycle, OnewayReverse: onewayReverse,
 			Bridge: bridge, Tunnel: tunnel, Ford: ford, Lit: lit,
 			Segregated: segregated, BicycleRoad: bicycleRoad,
+			MtbRoute: mtbRoutes[osmID],
 		}
 		var coords []Coord
 		if geomRaw2, err2 := wkb.Unmarshal(geomWKB); err2 == nil {

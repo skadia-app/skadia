@@ -344,3 +344,41 @@ func TestBuildKeepsBothDirectionsOfOnewayPaths(t *testing.T) {
 		}
 	}
 }
+
+// Only ways of a route for mountain bikes get the mark, and only when route and
+// member come from the same source.
+func TestBuildMarksMountainBikeRoutes(t *testing.T) {
+	seed, ctx := testdb.Open(t), context.Background()
+	const mtb, bicycle, foreign = -7000131, -7000132, -7000133
+	for id, route := range map[int64][3]string{
+		mtb: {"mtb", "west", "west"}, bicycle: {"bicycle", "west", "west"}, foreign: {"mtb", "west", "east"},
+	} {
+		if _, err := seed.Exec(ctx, `
+			INSERT INTO osm_routes (osm_id, name, route, source_region, geom)
+			VALUES ($1, 'Test route', $2, $3, ST_GeomFromText('MULTILINESTRING((-120.51 -46.5, -120.49 -46.5))', 4326))`,
+			id, route[0], route[1]); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := seed.Exec(ctx, `INSERT INTO osm_route_members (route_osm_id, way_osm_id, source_region) VALUES ($1, $1, $2)`,
+			id, route[2]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		ids := []int64{mtb, bicycle, foreign}
+		_, _ = seed.Exec(ctx, `DELETE FROM osm_route_members WHERE route_osm_id = ANY($1)`, ids)
+		_, _ = seed.Exec(ctx, `DELETE FROM osm_routes WHERE osm_id = ANY($1)`, ids)
+	})
+	path := map[string]any{"highway": "path"}
+	m := buildTestMap(t, nil,
+		mapWay{id: mtb, columns: path, line: []mapPlace{{0, 0}, {100, 0}}},
+		mapWay{id: bicycle, columns: path, line: []mapPlace{{100, 0}, {200, 0}}},
+		mapWay{id: foreign, columns: path, line: []mapPlace{{200, 0}, {300, 0}}},
+	)
+	for e := range m.EdgeCount {
+		id := m.OSMIDPool[m.EdgeOSMIdx[e]]
+		if got := graph.DecodeIsMtbRoute(m.EdgeTags1[e]); got != (id == mtb) {
+			t.Errorf("way %d: mountain bike route = %v", id, got)
+		}
+	}
+}

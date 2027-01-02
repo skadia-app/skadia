@@ -39,6 +39,9 @@ type RawTags struct {
 	Lit             bool
 	Segregated      bool
 	BicycleRoad     bool
+	// MtbRoute marks a way of a signposted mountain bike route. It comes from
+	// the route relations and not from a tag of the way.
+	MtbRoute bool
 }
 
 // RawEnrichment holds the values of a way that are not raw OSM tags: its
@@ -200,7 +203,8 @@ var routeNetworkEnum = map[string]uint8{
 //	24-26: access (3), 27-29: bicycle (3), 30-32: foot (3), 33-35: horse (3),
 //	36: oneway, 37: oneway_bicycle, 38: bridge, 39: tunnel, 40: ford, 41: lit,
 //	42-44: cycleway (3), 45-52: maxspeed (8), 53-55: lanes (3),
-//	56: segregated, 57: bicycle_road, 58-60: cycleway_side (3), 61-63: reserve
+//	56: segregated, 57: bicycle_road, 58-60: cycleway_side (3),
+//	61: reverse edge (see DecodeIsReverse), 62: mtb_route, 63: reserve
 func EncodeOSMTags(t *RawTags) uint64 {
 	var v uint64
 	v |= uint64(highwayEnum[t.Highway])
@@ -242,6 +246,9 @@ func EncodeOSMTags(t *RawTags) uint64 {
 		v |= 1 << 57
 	}
 	v |= uint64(encodeCyclewaySide(t)) << 58
+	if t.MtbRoute {
+		v |= 1 << 62
+	}
 	return v
 }
 
@@ -464,6 +471,10 @@ func WithoutDirection(v uint64) uint64 { return v &^ (1 << 61) }
 
 // OppositeDirection returns the tags of the same way in its other direction.
 func OppositeDirection(v uint64) uint64 { return v ^ (1 << 61) }
+
+// DecodeIsMtbRoute extracts mtb_route (bit 62 of EdgeTags1). Tiles built before
+// the bit was introduced never have it.
+func DecodeIsMtbRoute(v uint64) bool { return (v>>62)&1 == 1 }
 
 func clamp(v, lo, hi int) int {
 	if v < lo {
