@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Plus } from 'lucide-react'
 import { ApiError } from '@/api/client'
@@ -23,14 +23,17 @@ import { Spinner } from '@/components/ui/Spinner'
 import { AGENT_RIGHTS_CATALOG_KEY, useAgentRightsCatalog } from '@/hooks/useAgentRightsCatalog'
 import { useToast } from '@/lib/toast'
 import { AgentChangeHistory } from './AgentChangeHistory'
-import { AGENT_OPERATIONS_KEY } from './agentChanges'
+import { AGENT_OPERATIONS_KEY, accessLabel, useKnownAccesses } from './agentChanges'
 import { ExternalAgentForm } from './ExternalAgentForm'
 import { ExternalAgentKeyDialog } from './ExternalAgentKeyDialog'
 import { ExternalAgentRow } from './ExternalAgentRow'
-import { EXTERNAL_AGENTS_KEY as KEY, externalAccessError } from './externalAgents'
+import {
+  EXTERNAL_ACCESSES_KEY as ACCESSES_KEY,
+  EXTERNAL_AGENTS_KEY as KEY,
+  externalAccessError,
+  useExternalAccesses,
+} from './externalAgents'
 import { PendingAgentChanges } from './PendingAgentChanges'
-
-const ACCESSES_KEY = ['agent-access', 'external'] as const
 
 // Offline a request fails at once. Paused, it would lock its dialog and run later unnoticed.
 const NETWORK_MODE = 'always'
@@ -58,7 +61,9 @@ export function ExternalAgentsSection() {
   const focusSection = useRef(false)
   const wasOpen = useRef(false)
   const catalog = useAgentRightsCatalog()
-  const { data, isError, refetch, isFetching } = useQuery({ queryKey: ACCESSES_KEY, queryFn: getExternalAccesses })
+  const { data, isError, refetch, isFetching } = useExternalAccesses()
+  const known = useKnownAccesses()
+  const label = (access: ExternalAccess) => accessLabel(access, known, t)
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ACCESSES_KEY })
   // A refusal usually means that this page is out of date.
@@ -69,7 +74,7 @@ export function ExternalAgentsSection() {
 
   // The key goes only into the open dialog. As the result of a mutation it would stay in the mutation cache.
   const showKey = ({ access, key }: IssuedExternalAccess, titleKey: 'created' | 'renewed') =>
-    setDialog({ kind: 'key', title: t(`${KEY}.connect.${titleKey}`, { name: access.name }), secret: key })
+    setDialog({ kind: 'key', title: t(`${KEY}.connect.${titleKey}`, { name: label(access) }), secret: key })
 
   const create = useMutation({
     networkMode: NETWORK_MODE,
@@ -201,7 +206,7 @@ export function ExternalAgentsSection() {
 
   return (
     <SettingsSection title={t(`${KEY}.title`)} description={t(`${KEY}.description`)}>
-      <PendingAgentChanges />
+      <PendingAgentChanges known={known} />
 
       {!data &&
         (isError ? (
@@ -239,6 +244,7 @@ export function ExternalAgentsSection() {
                 <ExternalAgentRow
                   key={access.id}
                   access={access}
+                  label={label(access)}
                   scopes={catalog.data?.read_scopes}
                   writeAreas={catalog.data?.external_write_areas}
                   apiKeysEnabled={data.api_keys_enabled}
@@ -277,7 +283,7 @@ export function ExternalAgentsSection() {
         </div>
       )}
 
-      <AgentChangeHistory />
+      <AgentChangeHistory known={known} />
 
       {dialog?.kind === 'create' && (
         <ExternalAgentForm
@@ -291,6 +297,7 @@ export function ExternalAgentsSection() {
         <ExternalAgentForm
           key={dialog.access.version}
           access={dialog.access}
+          label={label(dialog.access)}
           isPending={update.isPending}
           error={errorText(update.error) ?? (dialog.outdated ? t(`${KEY}.errors.access_changed`) : null)}
           onSubmit={settings => update.mutate({ access: dialog.access, settings })}
@@ -301,7 +308,7 @@ export function ExternalAgentsSection() {
         <ConfirmModal
           title={t(`${KEY}.renew.title`)}
           message={t(`${KEY}.renew.${dialog.access.status === 'active' ? 'message' : 'messageInactive'}`, {
-            name: dialog.access.name,
+            name: label(dialog.access),
           })}
           confirmLabel={t(`${KEY}.renew.confirm`)}
           confirmClass="bg-accent-DEFAULT hover:bg-accent-600"
@@ -319,7 +326,7 @@ export function ExternalAgentsSection() {
       {dialog?.kind === 'end' && (
         <ConfirmModal
           title={t(`${KEY}.end.title`)}
-          message={[t(`${KEY}.end.message`, { name: dialog.access.name }), t(`${KEY}.end.waiting`)]}
+          message={[t(`${KEY}.end.message`, { name: label(dialog.access) }), t(`${KEY}.end.waiting`)]}
           confirmLabel={t(`${KEY}.end.confirm`)}
           isPending={end.isPending}
           onConfirm={() => end.mutate(dialog.access.id)}

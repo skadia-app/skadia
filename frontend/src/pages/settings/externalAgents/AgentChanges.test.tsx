@@ -25,11 +25,13 @@ const approveExecuted = example<AgentOperationDecision>('approve_executed')
 const approveRefused = example<Record<string, unknown>>('approve_refused')
 const decline = example<AgentOperationDecision>('decline')
 const nothing: AgentOperationPage = { operations: [], next_before: null, accesses: [] }
+const listed = { read_scopes: [], write_scopes: [], version: '1', status: 'active', created_at: '2026-12-01T10:00:00Z' }
 const SUMMARY = "Regel 'Evening rides' nachträglich anwenden"
 
 describe('changes of connected programs', () => {
   let pending: AgentOperationPage
   let history: AgentOperationPage
+  let inUse: { id: string; name: string }[]
   let decision: { status: number; body: unknown } | 'no answer'
   let calls: { method: string; path: string; body?: unknown }[]
   let user: ReturnType<typeof userEvent.setup>
@@ -37,6 +39,7 @@ describe('changes of connected programs', () => {
   beforeEach(() => {
     pending = waiting
     history = everything
+    inUse = []
     decision = { status: 200, body: approveExecuted }
     calls = []
     user = userEvent.setup()
@@ -62,7 +65,12 @@ describe('changes of connected programs', () => {
             ],
           })
         }
-        if (path === '/agent/accesses') return json({ accesses: [], max_accesses: 10, api_keys_enabled: true })
+        if (path === '/agent/accesses')
+          return json({
+            accesses: inUse.map(access => ({ ...listed, ...access })),
+            max_accesses: 10,
+            api_keys_enabled: true,
+          })
         const query = new URLSearchParams(path.split('?')[1])
         if (query.get('status') === 'pending') return json(pending)
         const chosen = query.get('access_id')
@@ -273,22 +281,132 @@ describe('changes of connected programs', () => {
     await waitFor(() => expect(calls.at(-1)?.path).toContain('before=39'))
   })
 
-  it('tells accesses with the same name apart and names a renamed one', async () => {
-    history = {
-      ...everything,
-      accesses: [
-        { ...everything.accesses[0], name: 'Laptop' },
-        { ...everything.accesses[1], name: 'Laptop', ended: false },
-      ],
-    }
+  it('tells accesses with the same name apart in the same way everywhere', async () => {
+    const [planner, reader] = everything.accesses
+    const accesses = [
+      { ...planner, name: 'Laptop' },
+      { ...reader, name: 'Laptop', ended: false },
+    ]
+    history = { ...everything, accesses }
+    // It never sent a change, and the waiting list does not know the other ones.
+    const silent = { id: '77777777-7777-4777-8777-777777777777', name: 'Laptop' }
+    const single = { id: '88888888-8888-4888-8888-888888888888', name: 'Tablet' }
+    inUse = [silent, single, { id: planner.id, name: 'Laptop' }]
     renderSection()
     const filter = await screen.findByRole('combobox', { name: 'Zugang' })
     expect(
       within(filter)
         .getAllByRole('option')
         .map(option => option.textContent),
-    ).toEqual(['Alle Zugänge', 'Laptop, Nr. 1', 'Laptop, Nr. 2'])
-    expect(screen.getAllByText('Example planner (heißt jetzt Laptop, Nr. 1)').length).toBeGreaterThan(0)
+    ).toEqual(['Alle Zugänge', `Laptop, ID ${planner.id.slice(0, 6)}`, `Laptop, ID ${reader.id.slice(0, 6)}`])
+    const renamed = `Example planner (heißt jetzt Laptop, ID ${planner.id.slice(0, 6)})`
+    expect(screen.getAllByText(renamed).length).toBeGreaterThan(0)
+    expect(await card()).toHaveTextContent(`Angefragt von „${renamed}“`)
+    expect(await screen.findByRole('heading', { name: 'Tablet' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Laptop, ID 777777' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Beenden: Laptop, ID 777777' }))
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Laptop, ID 777777')
+    await user.keyboard('[Escape]')
+    await user.click(screen.getByRole('button', { name: 'Bearbeiten: Laptop, ID 777777' }))
+    expect(await screen.findByRole('dialog', { name: 'Zugang bearbeiten' })).toHaveTextContent('Laptop, ID 777777')
+  })
+
+  it('takes the latest name when another window renamed an access', async () => {
+    const [planner] = everything.accesses
+    inUse = [{ id: planner.id, name: 'Example planner' }]
+    const { client } = renderSection()
+    expect(await screen.findByRole('heading', { name: 'Example planner' })).toBeInTheDocument()
+    history = { ...everything, accesses: [{ ...planner, name: 'New planner' }, everything.accesses[1]] }
+    await new Promise(resolve => setTimeout(resolve, 5))
+    await client.refetchQueries({ queryKey: ['agent-access', 'operations', 'all'] })
+    expect(await screen.findByRole('heading', { name: 'New planner' })).toBeInTheDocument()
+    expect(screen.getAllByText('Example planner (heißt jetzt New planner)').length).toBeGreaterThan(0)
+  })
+
+  const entries = (ids: number[]) =>
+    ids.map(id => ({ ...waiting.operations[0], id, summary_params: { rule: `Rule ${id}` } }))
+
+  it('leads to the first new entry after showing more', async () => {
+    const regular = vi.mocked(fetch).getMockImplementation() as typeof fetch
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const older = String(input).includes('before=')
+      if (!String(input).includes('/operations')) return regular(input, init)
+      const operations = entries(older ? [40, 39] : [42, 41])
+      return new Response(JSON.stringify({ ...waiting, operations, next_before: older ? null : 41 }), { status: 200 })
+    })
+    renderSection()
+    for (const name of ['Weitere anzeigen', 'Ältere anzeigen']) {
+      const more = await screen.findByRole('button', { name })
+      const list = more.parentElement?.querySelector('ul') as HTMLElement
+      more.focus()
+      await user.keyboard('[Enter]')
+      await waitFor(() => expect(list.children).toHaveLength(4))
+      await waitFor(() => expect(list.children[2]).toHaveFocus())
+      expect(more).not.toBeInTheDocument()
+    }
+  })
+
+  it('stays in the list when nothing older is left', async () => {
+    const regular = vi.mocked(fetch).getMockImplementation() as typeof fetch
+    vi.mocked(fetch).mockImplementation(async (input, init) =>
+      String(input).includes('before=')
+        ? new Response(JSON.stringify({ ...everything, operations: [], next_before: null }), { status: 200 })
+        : regular(input, init),
+    )
+    renderSection()
+    const more = await screen.findByRole('button', { name: 'Ältere anzeigen' })
+    const list = more.parentElement?.querySelector('ul') as HTMLElement
+    more.focus()
+    await user.keyboard('[Enter]')
+    await waitFor(() => expect(more).not.toBeInTheDocument())
+    expect(list.lastElementChild).toHaveFocus()
+  })
+
+  it('keeps the focus at the button when showing more fails', async () => {
+    const regular = vi.mocked(fetch).getMockImplementation() as typeof fetch
+    vi.mocked(fetch).mockImplementation(async (input, init) =>
+      String(input).includes('before=') ? new Response('{}', { status: 500 }) : regular(input, init),
+    )
+    renderSection()
+    const more = await screen.findByRole('button', { name: 'Ältere anzeigen' })
+    more.focus()
+    await user.keyboard('[Enter]')
+    expect(await screen.findByText('Der Verlauf konnte nicht geladen werden.')).toBeInTheDocument()
+    expect(more).toHaveFocus()
+  })
+
+  it('keeps the focus at a change whose buttons are out of reach for a moment', async () => {
+    pending = { ...waiting, operations: entries([42, 41]) }
+    const { client } = renderSection()
+    const item = await within(region()).findByRole('listitem', { name: /Rule 41/ })
+    within(item).getByRole('button', { name: 'Ablehnen' }).focus()
+    pending = { ...waiting, operations: entries([41]) }
+    await client.refetchQueries()
+    await waitFor(() => expect(region().querySelectorAll('[data-change]')).toHaveLength(1))
+    expect(item).toHaveFocus()
+    await ready()
+    await user.tab()
+    expect(within(item).getByRole('button', { name: 'Freigeben' })).toHaveFocus()
+  })
+
+  it('says when only the choice of accesses is out of date', async () => {
+    const { client } = renderSection()
+    const filter = await screen.findByRole('combobox', { name: 'Zugang' })
+    await user.selectOptions(filter, 'Example reader (beendet)')
+    const text = 'Die Auswahl der Zugänge konnte nicht aktualisiert werden. Namen darin können veraltet sein.'
+    expect(screen.queryByText(text)).not.toBeInTheDocument()
+    const regular = vi.mocked(fetch).getMockImplementation() as typeof fetch
+    vi.mocked(fetch).mockImplementation(async (input, init) =>
+      String(input).includes('status=all') && !String(input).includes('access_id=')
+        ? new Response('{}', { status: 500 })
+        : regular(input, init),
+    )
+    await client.refetchQueries()
+    expect(await screen.findByText(text)).toBeInTheDocument()
+    expect(screen.queryByText('Der Verlauf konnte nicht geladen werden.')).not.toBeInTheDocument()
+    vi.mocked(fetch).mockImplementation(regular)
+    await user.click(screen.getByRole('button', { name: 'Erneut versuchen' }))
+    await waitFor(() => expect(screen.queryByText(text)).not.toBeInTheDocument())
   })
 
   it('offers a retry when the waiting changes cannot be loaded', async () => {

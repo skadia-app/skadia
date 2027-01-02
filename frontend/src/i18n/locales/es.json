@@ -11131,6 +11131,7 @@
       }
     },
     "externalAgents": {
+      "sameName": "{{name}}, ID {{id}}",
       "title": "Agentes externos",
       "description": "Conecta tu propio programa de agente con Skadia. Cada acceso tiene su propia clave y solo lee lo que permites. Solo puede cambiar algo si lo permites al editar el acceso.",
       "loadError": "No se pudieron cargar los accesos.",
@@ -11301,8 +11302,8 @@
           "filter": "Acceso",
           "allAccesses": "Todos los accesos",
           "endedAccess": "{{name}} (finalizado)",
-          "sameName": "{{name}}, n.º {{number}}",
           "loadError": "No se pudo cargar el historial.",
+          "accessesError": "No se pudo actualizar la selección de accesos. Los nombres pueden estar desactualizados.",
           "showMore": "Mostrar anteriores"
         }
       }

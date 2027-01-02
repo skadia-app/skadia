@@ -11131,6 +11131,7 @@
       }
     },
     "externalAgents": {
+      "sameName": "{{name}}, ID {{id}}",
       "title": "Externe Agenten",
       "description": "Verbinde dein eigenes Agentenprogramm mit Skadia. Jeder Zugang hat einen eigenen Schlüssel und liest nur, was du freigibst. Ändern darf er erst etwas, wenn du es beim Bearbeiten erlaubst.",
       "loadError": "Zugänge konnten nicht geladen werden.",
@@ -11301,8 +11302,8 @@
           "filter": "Zugang",
           "allAccesses": "Alle Zugänge",
           "endedAccess": "{{name}} (beendet)",
-          "sameName": "{{name}}, Nr. {{number}}",
           "loadError": "Der Verlauf konnte nicht geladen werden.",
+          "accessesError": "Die Auswahl der Zugänge konnte nicht aktualisiert werden. Namen darin können veraltet sein.",
           "showMore": "Ältere anzeigen"
         }
       }

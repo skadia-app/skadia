@@ -1,8 +1,16 @@
 import type { TFunction } from 'i18next'
-import type { CatalogReadScope, ExternalWriteArea } from '@/api/agentAccess'
+import { useQuery } from '@tanstack/react-query'
+import { type CatalogReadScope, type ExternalWriteArea, getExternalAccesses } from '@/api/agentAccess'
 import { API_BASE, ApiError } from '@/api/client'
 
 export const EXTERNAL_AGENTS_KEY = 'components.externalAgents'
+
+export const EXTERNAL_ACCESSES_KEY = ['agent-access', 'external'] as const
+
+/** The accesses that have not ended. */
+export function useExternalAccesses() {
+  return useQuery({ queryKey: EXTERNAL_ACCESSES_KEY, queryFn: getExternalAccesses })
+}
 
 /**
  * Scopes a new access starts with. Everything else is off until the user switches it on: health, document text and

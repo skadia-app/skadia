@@ -11131,6 +11131,7 @@
       }
     },
     "externalAgents": {
+      "sameName": "{{name}}, ID {{id}}",
       "title": "External agents",
       "description": "Connect your own agent program to Skadia. Each access has its own key and reads only what you allow. It can change something only after you allow that when editing it.",
       "loadError": "Accesses could not be loaded.",
@@ -11301,8 +11302,8 @@
           "filter": "Access",
           "allAccesses": "All accesses",
           "endedAccess": "{{name}} (ended)",
-          "sameName": "{{name}}, no. {{number}}",
           "loadError": "The history could not be loaded.",
+          "accessesError": "The choice of accesses could not be updated. Names in it may be out of date.",
           "showMore": "Show older"
         }
       }

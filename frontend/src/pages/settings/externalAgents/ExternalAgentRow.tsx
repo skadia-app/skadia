@@ -11,6 +11,8 @@ const NEUTRAL =
 
 interface ExternalAgentRowProps {
   access: ExternalAccess
+  /** Its name, with an addition if another access has the same one. */
+  label: string
   /** Undefined until the catalog is loaded; the row does not depend on it. */
   scopes?: CatalogReadScope[]
   writeAreas?: ExternalWriteArea[]
@@ -24,6 +26,7 @@ interface ExternalAgentRowProps {
 
 export function ExternalAgentRow({
   access,
+  label,
   scopes,
   writeAreas,
   apiKeysEnabled,
@@ -57,15 +60,13 @@ export function ExternalAgentRow({
     ? t(`${KEY}.list.lastUsed`, { date: fmtDateTimeMedium(access.last_used_at) })
     : t(`${KEY}.list.neverUsed`)
 
-  const actionName = (action: 'edit' | 'renew' | 'end') => `${t(`${KEY}.actions.${action}`)}: ${access.name}`
+  const actionName = (action: 'edit' | 'renew' | 'end') => `${t(`${KEY}.actions.${action}`)}: ${label}`
 
   return (
     <li className="space-y-3 p-3 sm:p-4">
       <div className="space-y-1">
         <div className="flex flex-wrap items-center gap-2">
-          <h3 className="min-w-0 text-sm font-medium text-neutral-900 wrap-anywhere dark:text-neutral-100">
-            {access.name}
-          </h3>
+          <h3 className="min-w-0 text-sm font-medium text-neutral-900 wrap-anywhere dark:text-neutral-100">{label}</h3>
           <KeyStatusBadge status={access.status} />
         </div>
         <p className="text-sm text-neutral-700 dark:text-neutral-300">

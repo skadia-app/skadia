@@ -14,6 +14,8 @@ import { defaultReadScopes, EXTERNAL_AGENTS_KEY as KEY, offersChanges } from './
 interface ExternalAgentFormProps {
   /** The access to edit; without it the form creates one. */
   access?: ExternalAccess
+  /** Its name, with an addition if another access has the same one. */
+  label?: string
   isPending: boolean
   error: string | null
   onSubmit: (settings: ExternalAccessChange, expiresInDays: number | null) => void
@@ -24,7 +26,7 @@ interface ExternalAgentFormProps {
  * Name and areas of an access, for a new one also how long its key is valid. A new access only reads, so what it may
  * change is set once it exists.
  */
-export function ExternalAgentForm({ access, isPending, error, onSubmit, onClose }: ExternalAgentFormProps) {
+export function ExternalAgentForm({ access, label, isPending, error, onSubmit, onClose }: ExternalAgentFormProps) {
   const { t } = useTranslation()
   const id = useId()
   const catalog = useAgentRightsCatalog()
@@ -99,6 +101,9 @@ export function ExternalAgentForm({ access, isPending, error, onSubmit, onClose 
           <h2 id={`${id}-title`} className="text-lg font-semibold">
             {t(`${KEY}.form.${access ? 'editTitle' : 'createTitle'}`)}
           </h2>
+          {label !== access?.name && (
+            <p className="mt-1 text-sm text-neutral-700 wrap-anywhere dark:text-neutral-300">{label}</p>
+          )}
           <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">{t(`${KEY}.dataNotice`)}</p>
         </div>
 
