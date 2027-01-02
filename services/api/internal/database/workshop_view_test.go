@@ -967,3 +967,65 @@ func TestWorkshopViewResolvesConvertedAndMergedPart(t *testing.T) {
 		t.Fatal(v.RedirectedFrom, v.Part)
 	}
 }
+
+func TestWorkshopViewUndatedStoredAssembly(t *testing.T) {
+	start, end := workshopViewDay(1, 1), workshopViewDay(4, 1)
+	baseline := workshop.Change{ID: "original", At: start, Moves: []workshop.Move{{PartID: "p", ParentID: "wheel", Slot: "tire"}}}
+	s := workshopViewFixture(t, []workshop.Change{baseline,
+		{At: workshopViewDay(2, 1), Moves: []workshop.Move{{PartID: "wheel", GearID: "a", Slot: "front"}}},
+		{At: workshopViewDay(3, 1), Moves: []workshop.Move{{PartID: "wheel"}}},
+		{At: end, Moves: []workshop.Move{{PartID: "p"}, {PartID: "r", ParentID: "wheel", Slot: "tire"}}},
+	}, []workshop.Assignment{workshopViewUse("a", "ride", workshopViewDay(2, 5), 20000, 0)})
+	s.projection.Legacy = &workshop.Takeover{At: start, Baseline: []workshop.Change{baseline}}
+	v := workshopViewRead(t, s, WorkshopQuery{View: "history", Section: "operations"})
+	if len(v.Exchanges["3"]) != 1 {
+		t.Fatalf("exchanges: %+v", v.Exchanges)
+	}
+	e := v.Exchanges["3"][0]
+	c := e.RemovedTotals[workshop.DistanceM]
+	if !e.RemovedSinceUnknown || e.GearID != "" || c.Value != 20000 || c.Certainty != workshop.CertaintyMinimum {
+		t.Fatalf("stored assembly: %+v", e)
+	}
+	impact := WorkshopMountImpact{Before: WorkshopMountChanges{Direct: []workshop.DirectSpan{{PartID: "p", ParentID: "wheel", Slot: "tire", Start: start}}}}
+	got, err := s.reviewRemovals(impact, s.projection, end)
+	if err != nil || len(got) != 1 || !got[0].SinceUnknown || !got[0].AtLeast || got[0].DistanceM != c.Value {
+		t.Fatalf("approval: %+v %v", got, err)
+	}
+}
+
+func TestWorkshopViewUndatedMountTotals(t *testing.T) {
+	start := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	baseline := workshop.Change{ID: "original", At: start, Moves: []workshop.Move{{PartID: "p", GearID: "a", Slot: "chain"}}}
+	s := workshopViewFixture(t, []workshop.Change{baseline,
+		{At: workshopViewDay(2, 1), Moves: []workshop.Move{{PartID: "p"}, {PartID: "r", GearID: "a", Slot: "chain"}}},
+	}, []workshop.Assignment{workshopViewUse("a", "ride", workshopViewDay(1, 5), 20000, 0)})
+	s.projection.Legacy = &workshop.Takeover{At: start, Baseline: []workshop.Change{baseline}}
+	check := func(name string, totals WorkshopTotals, want workshop.Certainty) {
+		t.Helper()
+		if c := totals[workshop.DistanceM]; c.Value != 20000 || c.Minimum != 20000 || c.Certainty != want {
+			t.Errorf("%s: %+v, want %s", name, c, want)
+		}
+	}
+	for _, from := range []string{"", "2024-12-31", "2025-01-01", "2025-01-03"} {
+		want := workshop.CertaintyMinimum
+		if from >= "2025-01-01" {
+			want = workshop.CertaintyExact
+		}
+		q := WorkshopQuery{View: "history", Part: "p", Section: "intervals", From: from}
+		if from != "" {
+			q.Through = "2025-01-31"
+		}
+		v := workshopViewRead(t, s, q)
+		if len(v.Intervals) != 1 {
+			t.Fatalf("intervals: %+v", v.Intervals)
+		}
+		check("list "+from, v.Intervals[0].Totals, want)
+		q.Section, q.Interval = "evidence", start.Format(time.RFC3339Nano)
+		check("evidence "+from, workshopViewRead(t, s, q).IntervalTotals, want)
+	}
+	v := workshopViewRead(t, s, WorkshopQuery{View: "history", Section: "operations"})
+	if len(v.Exchanges["1"]) != 1 || !v.Exchanges["1"][0].RemovedSinceUnknown {
+		t.Fatalf("exchanges: %+v", v.Exchanges)
+	}
+	check("removed", v.Exchanges["1"][0].RemovedTotals, workshop.CertaintyMinimum)
+}

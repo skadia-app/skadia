@@ -10094,6 +10094,7 @@
         "replacedBy": "replaced by",
         "inPart": "in {{name}}",
         "gearReading": "Total for {{name}} · {{value}}",
+        "removedUsageUnknown": "{{name}} · Installation date unknown · {{value}}",
         "removedUsage": "{{name}} since {{date}} · {{value}}",
         "before": "Last activity before",
         "after": "First activity after",

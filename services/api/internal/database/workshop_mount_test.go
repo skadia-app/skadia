@@ -214,7 +214,7 @@ func TestWorkshopMountUnclearNeighbour(t *testing.T) {
 	// Named as replaced it leaves its place, wherever that was.
 	swap := x.onBike(wheel, "wheel_front", 40)
 	swap.Replaces = []WorkshopReplacement{{old, workshop.StatusStored}}
-	if d, _ := x.installed(swap); d.Direct || len(d.Removals) != 1 || !d.Removals[0].SinceUnknown || len(d.Installations[0].Other) != 0 {
+	if d, _ := x.installed(swap); d.Direct || len(d.Removals) != 1 || !d.Removals[0].SinceUnknown || !d.Removals[0].AtLeast || len(d.Installations[0].Other) != 0 {
 		t.Fatalf("replaced %+v", d)
 	}
 }

@@ -996,6 +996,23 @@ describe('Workshop history', () => {
     expect(screen.queryByText('Kurbelarm rechts')).toBeNull()
   })
 
+  it('does not present the takeover as the installation date of a removed part', () => {
+    const move = operation({ kind: 'move', target, data: { moves: [{ partId: target.id }] } })
+    const removedTotals = { distance_m: { value: 20000, minimum: 20000, certainty: 'minimum' } } as WorkshopTotals
+    show({
+      section: 'operations',
+      operations: [move],
+      view: {
+        now: later,
+        exchanges: {
+          [move.id]: [{ removedPartId: target.id, removedSince: instant, removedSinceUnknown: true, removedTotals }],
+        },
+      },
+    })
+    expect(screen.getByText(/Einbaubeginn unbekannt/)).toBeInTheDocument()
+    expect(screen.queryByText(/seit 01\.05\.2025/)).toBeNull()
+  })
+
   it('shows a replacement as one event with both parts, its readings and activities, and the entries in its details', () => {
     const chain = { kind: 'part', id: 'new-chain' }
     const batch = { requestId: 'swap', at: later }

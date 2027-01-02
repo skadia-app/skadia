@@ -75,11 +75,16 @@ export function ExchangeList({ exchanges, ...props }: FactProps & { exchanges: r
               </p>
               {removedPartId && removedSince && metric && (
                 <p className={mutedClass}>
-                  {t('workshop.history.event.removedUsage', {
-                    name: name('part', removedPartId),
-                    date: partDate(removedSince, props.zone, i18n.language),
-                    value: formatWorkshopTotal(metric, removedTotals ?? {}, units),
-                  })}
+                  {t(
+                    item.removedSinceUnknown
+                      ? 'workshop.history.event.removedUsageUnknown'
+                      : 'workshop.history.event.removedUsage',
+                    {
+                      name: name('part', removedPartId),
+                      date: partDate(removedSince, props.zone, i18n.language),
+                      value: formatWorkshopTotal(metric, removedTotals ?? {}, units),
+                    },
+                  )}
                 </p>
               )}
             </li>

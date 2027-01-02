@@ -439,7 +439,7 @@ func (s *workshopSnapshot) reviewRemovals(impact WorkshopMountImpact, p workshop
 		gear := workshopGear(m.GearID)
 		use := WorkshopRemoval{PartID: m.PartID, Part: s.byTarget[workshopPart(m.PartID)].Name, GearID: m.GearID, Gear: s.byTarget[gear].Name,
 			WorkshopSpot: recordedSpot(p, gear, m.Position, m.Start), Since: m.Start, Until: m.End, Activities: m.Activities, DistanceM: m.DistanceM, MovingTimeS: m.MovingTimeS,
-			SinceUnknown: starts.unknown(m.PartID, m.Start, gear, m.Position)}
+			SinceUnknown: starts.unknown(m.PartID, m.Start, gear, recorded.position(m.PartID, m.Start))}
 		use.qualifyUsage(m.Totals)
 		i := slices.IndexFunc(out, func(r WorkshopRemoval) bool { return r.PartID == m.PartID })
 		if use.Carried = i < 0; use.Carried {
@@ -483,6 +483,7 @@ func (s *workshopSnapshot) countStored(removals []WorkshopRemoval, counted map[s
 // A provisional value can overstate usage, so an estimate takes precedence
 // over a lower bound when the three readings share one label.
 func (r *WorkshopRemoval) qualifyUsage(t WorkshopTotals) {
+	r.AtLeast = r.SinceUnknown
 	for _, metric := range []workshop.Metric{workshop.Uses, workshop.DistanceM, workshop.MovingTimeS} {
 		switch t[metric].Certainty {
 		case workshop.CertaintyEstimate:

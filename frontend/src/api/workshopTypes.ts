@@ -246,6 +246,7 @@ export interface WorkshopExchange {
   intermediateOperationIds?: string[]
   /** Start and usage of the mounting that ended. */
   removedSince?: string
+  removedSinceUnknown?: boolean
   removedTotals?: WorkshopTotals
   /** The device's own reading at the change. */
   gearTotals?: WorkshopTotals
