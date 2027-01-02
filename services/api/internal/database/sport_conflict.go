@@ -226,15 +226,23 @@ type SportCorrection struct {
 // rules and reprocessing keep it; until the user answers, only another
 // correction can replace it.
 func (db *DB) ReportSportConflict(ctx context.Context, userID, activityID string, metadata map[string]any, correction *SportCorrection) (bool, error) {
+	return db.settleSport(ctx, func(tx pgx.Tx) (SportSettlement, error) {
+		return db.ReportSportConflictTx(ctx, tx, userID, activityID, metadata, correction)
+	})
+}
+
+// ReportSportConflictTx is ReportSportConflict within a transaction. The caller
+// passes the result to AfterSportSettlement once it has committed.
+func (db *DB) ReportSportConflictTx(ctx context.Context, tx pgx.Tx, userID, activityID string, metadata map[string]any, correction *SportCorrection) (SportSettlement, error) {
 	metadata = maps.Clone(metadata)
 	if correction != nil {
 		metadata[correctedKey] = true
 	}
 	raw, err := json.Marshal(metadata)
 	if err != nil {
-		return false, fmt.Errorf("report sport conflict: %w", err)
+		return SportSettlement{}, fmt.Errorf("report sport conflict: %w", err)
 	}
-	return db.settleReportedSport(ctx, userID, activityID, metadata, correction, true, func(tx pgx.Tx) error {
+	return db.settleReportedSportTx(ctx, tx, userID, activityID, metadata, correction, true, func() error {
 		if correction != nil {
 			if err := deletePendingSportQuestion(ctx, tx, userID, activityID); err != nil {
 				return err
@@ -259,68 +267,92 @@ func (db *DB) ReportSportConflict(ctx context.Context, userID, activityID string
 // ReportSportConflict, what the user has settled stays. It reports whether the
 // sport was written.
 func (db *DB) SettleReportedSport(ctx context.Context, userID, activityID string, metadata map[string]any, agreed *SportCorrection) (bool, error) {
-	return db.settleReportedSport(ctx, userID, activityID, metadata, agreed, false, func(tx pgx.Tx) error {
+	return db.settleSport(ctx, func(tx pgx.Tx) (SportSettlement, error) {
+		return db.SettleReportedSportTx(ctx, tx, userID, activityID, metadata, agreed)
+	})
+}
+
+// SettleReportedSportTx is SettleReportedSport within a transaction. The caller
+// passes the result to AfterSportSettlement once it has committed.
+func (db *DB) SettleReportedSportTx(ctx context.Context, tx pgx.Tx, userID, activityID string, metadata map[string]any, agreed *SportCorrection) (SportSettlement, error) {
+	return db.settleReportedSportTx(ctx, tx, userID, activityID, metadata, agreed, false, func() error {
 		return deletePendingSportQuestion(ctx, tx, userID, activityID)
 	})
 }
 
-// settleReportedSport updates the question about an activity's sport with
-// question and writes the sport, if any, in one transaction, unless the user
-// has settled what the service reports. open tells whether the question stays
-// open. It reports whether the sport was written, also together with an error
-// if only the work after the commit failed.
-func (db *DB) settleReportedSport(ctx context.Context, userID, activityID string, metadata map[string]any, sport *SportCorrection, open bool, question func(pgx.Tx) error) (bool, error) {
-	platform := maps.Clone(metadata)
-	maps.DeleteFunc(platform, func(key string, _ any) bool { return !strings.HasPrefix(key, "platform_") })
-	reported, err := json.Marshal(platform)
-	if err != nil {
-		return false, fmt.Errorf("settle reported sport: %w", err)
-	}
-	written := false
-	var recheckUsers []string
-	var totals TotalsChange
-	err = pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
-		if sport != nil {
-			if err := LockUserTagAutomationLifecycleTx(ctx, tx, userID); err != nil {
-				return err
-			}
-			// The import holds the lock that a trim or split also needs.
-			edited, err := IsWindowEdited(ctx, tx, activityID)
-			if err != nil {
-				return err
-			}
-			if sport.Recording != nil || edited {
-				// Lock order of the totals: streams, decisions, activity.
-				if err := LockActivityStreamsTx(ctx, tx, activityID); err != nil {
-					return err
-				}
-				if _, err := loadValueRowsForUpdate(ctx, tx, activityID); err != nil {
-					return err
-				}
-			}
-		}
-		settled, err := lockSportQuestionTx(ctx, tx, userID, activityID, reported, sport != nil)
-		if err != nil || settled {
-			return err
-		}
-		if err := question(tx); err != nil || sport == nil {
-			return err
-		}
-		written = true
-		if recheckUsers, err = correctSportTx(ctx, tx, userID, activityID, sport, open); err != nil {
-			return err
-		}
-		totals, err = db.correctMovingTimeTx(ctx, tx, userID, activityID, sport)
+// SportSettlement is what settling a reported sport has changed.
+type SportSettlement struct {
+	written      bool
+	recheckUsers []string
+	totals       TotalsChange
+}
+
+// settleSport runs settle in a transaction of its own. It reports whether the
+// sport was written, also together with an error if only the work after the
+// commit failed.
+func (db *DB) settleSport(ctx context.Context, settle func(pgx.Tx) (SportSettlement, error)) (bool, error) {
+	var change SportSettlement
+	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) (err error) {
+		change, err = settle(tx)
 		return err
 	})
 	if err != nil {
 		return false, fmt.Errorf("settle reported sport: %w", err)
 	}
-	db.StartQueuedRecompute(ctx, recheckUsers...)
-	if err := db.AfterTotalsChange(ctx, totals); err != nil {
-		return written, fmt.Errorf("settle reported sport: %w", err)
+	return change.written, db.AfterSportSettlement(ctx, change)
+}
+
+// AfterSportSettlement does what follows from a changed sport after the commit.
+func (db *DB) AfterSportSettlement(ctx context.Context, change SportSettlement) error {
+	db.StartQueuedRecompute(ctx, change.recheckUsers...)
+	if err := db.AfterTotalsChange(ctx, change.totals); err != nil {
+		return fmt.Errorf("settle reported sport: %w", err)
 	}
-	return written, nil
+	return nil
+}
+
+// settleReportedSportTx updates the question about an activity's sport with
+// question and writes the sport, if any, unless the user has settled what the
+// service reports. open tells whether the question stays open.
+func (db *DB) settleReportedSportTx(ctx context.Context, tx pgx.Tx, userID, activityID string, metadata map[string]any, sport *SportCorrection, open bool, question func() error) (change SportSettlement, err error) {
+	platform := maps.Clone(metadata)
+	maps.DeleteFunc(platform, func(key string, _ any) bool { return !strings.HasPrefix(key, "platform_") })
+	reported, err := json.Marshal(platform)
+	if err != nil {
+		return change, err
+	}
+	if sport != nil {
+		if err := LockUserTagAutomationLifecycleTx(ctx, tx, userID); err != nil {
+			return change, err
+		}
+		// The import holds the lock that a trim or split also needs.
+		edited, err := IsWindowEdited(ctx, tx, activityID)
+		if err != nil {
+			return change, err
+		}
+		if sport.Recording != nil || edited {
+			// Lock order of the totals: streams, decisions, activity.
+			if err := LockActivityStreamsTx(ctx, tx, activityID); err != nil {
+				return change, err
+			}
+			if _, err := loadValueRowsForUpdate(ctx, tx, activityID); err != nil {
+				return change, err
+			}
+		}
+	}
+	settled, err := lockSportQuestionTx(ctx, tx, userID, activityID, reported, sport != nil)
+	if err != nil || settled {
+		return change, err
+	}
+	if err := question(); err != nil || sport == nil {
+		return change, err
+	}
+	change.written = true
+	if change.recheckUsers, err = correctSportTx(ctx, tx, userID, activityID, sport, open); err != nil {
+		return change, err
+	}
+	change.totals, err = db.correctMovingTimeTx(ctx, tx, userID, activityID, sport)
+	return change, err
 }
 
 // correctMovingTimeTx applies the sport to the moving time of the recording, or

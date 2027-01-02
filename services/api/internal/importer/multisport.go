@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -274,17 +276,27 @@ func (m *multisportImport) resolveParent(ctx context.Context) error {
 	if m.meta.KomootTourID > 0 {
 		m.key.KomootTourID = &m.meta.KomootTourID
 	}
+	m.result = &MultisportResult{Status: "skipped"}
 	var err error
+	if m.meta.TargetID != "" {
+		if m.parent, err = m.service.pendingTarget(ctx, m.userID, m.meta.TargetID, m.fileHash); err != nil {
+			return err
+		}
+		m.result.ParentID = m.parent.ID
+		return nil
+	}
 	m.parent, err = m.service.DB.FindMultisportRecording(ctx, m.key, m.legIDs...)
 	if err != nil {
 		return fmt.Errorf("find multisport recording: %w", err)
 	}
-	m.result = &MultisportResult{Status: "skipped"}
+	if m.parent != nil && m.meta.Create != nil {
+		return &RecordingExistsError{m.parent.ID}
+	}
 	if m.parent == nil {
 		if err := m.checkNewParent(ctx); err != nil {
 			return err
 		}
-		if err := m.service.DB.InsertMultisportParent(ctx, m.key); err == nil {
+		if err := m.insertParent(ctx); err == nil {
 			m.parent = m.key
 			m.result.ParentCreated = true
 			m.result.Status = "created"
@@ -300,10 +312,53 @@ func (m *multisportImport) resolveParent(ctx context.Context) error {
 			if lookupErr != nil || m.parent == nil {
 				return fmt.Errorf("resolve concurrent multisport import: %w", errors.Join(err, lookupErr))
 			}
+			if m.meta.Create != nil {
+				return &RecordingExistsError{m.parent.ID}
+			}
 		}
 	}
 	m.result.ParentID = m.parent.ID
 	return nil
+}
+
+func (m *multisportImport) insertParent(ctx context.Context) error {
+	if m.meta.Create == nil {
+		return m.service.DB.InsertMultisportParent(ctx, m.key)
+	}
+	// Until the legs are complete, the recording can only be compared by this.
+	_, end := RecordingPeriod(m.sessions)
+	m.key.EndedAt = &end
+	if err := m.meta.Create(ctx, func(ctx context.Context, tx pgx.Tx) (string, error) {
+		return m.key.ID, database.InsertMultisportParentTx(ctx, tx, m.key)
+	}); err != nil {
+		return err
+	}
+	m.service.DB.ActivityImported()
+	return nil
+}
+
+// RecordingPeriod returns when the recording in a file began and ended. Both are
+// zero if the file does not say so.
+func RecordingPeriod(sessions []*model.ActivityData) (start, end time.Time) {
+	for _, data := range sessions {
+		from, to := data.StartedAt, data.EndedAt
+		if from.IsZero() {
+			continue
+		}
+		if to.IsZero() {
+			to = from.Add(time.Duration(data.ElapsedTimeS) * time.Second)
+		}
+		if start.IsZero() || from.Before(start) {
+			start = from
+		}
+		if to.After(end) {
+			end = to
+		}
+	}
+	if !end.After(start) {
+		return time.Time{}, time.Time{}
+	}
+	return start, end
 }
 
 // ErrLegsKept means that the account deleted a multisport activity but kept its
@@ -328,7 +383,11 @@ func (m *multisportImport) checkNewParent(ctx context.Context) error {
 			return ErrLegsKept
 		}
 	}
-	return m.service.admitNew(ctx, m.userID, database.ImportedRecording{FileHash: m.fileHash, LegHashes: legs, StravaActivityIDs: m.legIDs}, &m.meta)
+	recording := database.ImportedRecording{FileHash: m.fileHash, LegHashes: legs, StravaActivityIDs: m.legIDs}
+	if m.meta.CompareTimes {
+		recording.Start, recording.End = RecordingPeriod(m.sessions)
+	}
+	return m.service.admitNew(ctx, m.userID, recording, &m.meta)
 }
 
 // skipsMissingLegs reports whether a leg without an activity is left out. The

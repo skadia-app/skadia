@@ -208,6 +208,10 @@ func (s *Service) FinishActivity(ctx context.Context, userID string, data *model
 			previousTarget = f.id
 			if f.created {
 				createdID = f.id
+				if meta.Create != nil {
+					// It was stored with everything that belongs to it.
+					meta.Create, meta.TargetID = nil, f.id
+				}
 			}
 			continue
 		}
@@ -395,7 +399,7 @@ func (f *activityFinish) check(ctx context.Context, q database.Querier, a *model
 }
 
 func (f *activityFinish) confirmTarget(ctx context.Context, s *Service, raw []byte) (*model.Activity, error) {
-	if !f.created {
+	if !f.created && f.meta.TargetID == "" {
 		match, err := checkTier1(ctx, s.DB, f.user, raw, f.data, f.meta)
 		if err != nil {
 			return nil, err

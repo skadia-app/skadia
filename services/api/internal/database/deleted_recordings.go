@@ -139,6 +139,9 @@ type StoredRecording struct {
 	// those of the whole recording, of a multisport activity those of the legs
 	// that are left.
 	Start, End time.Time
+	// whole is the multisport recording that the activity is a leg of, or the
+	// activity itself.
+	whole string
 }
 
 // storedRecordings reads the recordings of the activities a that meet the
@@ -149,6 +152,12 @@ type StoredRecording struct {
 // a later part of a split recording and an activity entered by hand in Skadia
 // have none, so their times say nothing about a recording.
 func storedRecordings(ctx context.Context, q Querier, condition string, args ...any) ([]StoredRecording, error) {
+	return readRecordings(ctx, q, false, condition, args...)
+}
+
+// readRecordings is storedRecordings. withoutFile also reads the times of
+// activities without a file hash.
+func readRecordings(ctx context.Context, q Querier, withoutFile bool, condition string, args ...any) ([]StoredRecording, error) {
 	var (
 		r             StoredRecording
 		list          []StoredRecording
@@ -162,15 +171,16 @@ func storedRecordings(ctx context.Context, q Querier, condition string, args ...
 		       COALESCE(a.strava_activity_id, 0), COALESCE(a.komoot_tour_id, 0), COALESCE(a.import_pending_hash = a.file_hash, false),
 		       a.started_at, `+knownEndSQL("a")+`, `+WindowEditedSQL(`a.id`)+`,
 		       CASE WHEN a.stream_time_rev = a.streams_rev THEN a.stream_time_min END,
-		       CASE WHEN a.stream_time_rev = a.streams_rev THEN a.stream_time_max END
+		       CASE WHEN a.stream_time_rev = a.streams_rev THEN a.stream_time_max END,
+		       COALESCE((SELECT p.id FROM activities p WHERE p.id = a.parent_id AND p.user_id = a.user_id AND p.file_hash IS NOT NULL), a.id)::text
 		FROM activities a WHERE `+condition, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read recordings: %w", err)
 	}
-	if _, err := pgx.ForEachRow(rows, []any{&r.ActivityID, &r.FileHash, &r.GarminID, &r.StravaID, &r.KomootID, &r.Unfinished, &start, &end, &shownPartOnly, &from, &to}, func() error {
+	if _, err := pgx.ForEachRow(rows, []any{&r.ActivityID, &r.FileHash, &r.GarminID, &r.StravaID, &r.KomootID, &r.Unfinished, &start, &end, &shownPartOnly, &from, &to, &r.whole}, func() error {
 		r.Start, r.End = time.Time{}, time.Time{}
 		switch {
-		case r.FileHash == "":
+		case r.FileHash == "" && !withoutFile:
 		case !shownPartOnly:
 			if end != nil {
 				r.Start, r.End = start, *end

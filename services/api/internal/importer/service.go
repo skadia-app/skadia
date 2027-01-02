@@ -558,6 +558,9 @@ func (s *Service) findOrInsertActivity(ctx context.Context, userID string, data 
 	if data.FileHash == "" && len(fileBytes) > 0 {
 		data.FileHash = fmt.Sprintf("%x", sha256.Sum256(fileBytes))
 	}
+	if meta.TargetID != "" {
+		return meta.TargetID, false, s.resumeTarget(ctx, userID, data, meta.TargetID)
+	}
 	if err := s.wantAgain(ctx, userID, nil, meta); err != nil {
 		return "", false, err
 	}
@@ -571,13 +574,19 @@ func (s *Service) findOrInsertActivity(ctx context.Context, userID string, data 
 		return "", false, database.ErrRecordingChanged
 	}
 	if match != nil {
+		if meta.Create != nil {
+			return "", false, &RecordingExistsError{match.ExistingActivityID}
+		}
 		return match.ExistingActivityID, false, nil
 	}
 
 	// Only after the search for an activity: if it was deleted since, the
 	// deletion is visible now.
 	recording := database.ImportedRecording{FileHash: data.FileHash}
-	if meta.StravaActivityID > 0 && len(data.Streams) > 0 {
+	switch {
+	case meta.CompareTimes:
+		recording.Start, recording.End = RecordingPeriod([]*model.ActivityData{data})
+	case meta.StravaActivityID > 0 && len(data.Streams) > 0:
 		// An export can hold the recording a second time in another file.
 		recording.Start, recording.End = data.StartedAt, data.EndedAt
 	}
@@ -589,6 +598,8 @@ func (s *Service) findOrInsertActivity(ctx context.Context, userID string, data 
 	data.ImportPendingHash = data.FileHash
 	var inserted *model.Activity
 	switch {
+	case meta.Create != nil:
+		inserted, err = s.createActivity(ctx, userID, data, *meta)
 	case meta.Trim != nil:
 		inserted, err = activityedit.InsertTrimmed(ctx, s.DB, userID, data, meta.ParentID, *meta.Trim)
 	case meta.ParentID != "":
@@ -609,6 +620,9 @@ func (s *Service) findOrInsertActivity(ctx context.Context, userID string, data 
 	if dbErr != nil || existing == nil {
 		slog.Warn("unique constraint fired but conflicting activity not found", "user_id", userID, "constraint", "activities_unique_file_hash")
 		return "", false, fmt.Errorf("insert activity: %w", err)
+	}
+	if meta.Create != nil {
+		return "", false, &RecordingExistsError{existing.ID}
 	}
 	if meta.ConflictStrategy == StrategyReplaceAll {
 		meta.ConflictStrategy = StrategyEnrichMissing
@@ -667,8 +681,10 @@ func (s *Service) startActivity(ctx context.Context, userID, id string, data *mo
 	s.backfillPlatformIDs(ctx, userID, id, meta, false) //nolint:errcheck
 
 	// A failure leaves the import pending, so a retry settles the sport.
-	if _, err := s.settleSport(ctx, userID, id, nil, data, meta, false); err != nil {
-		return nil, err
+	if meta.Create == nil {
+		if _, err := s.settleSport(ctx, userID, id, nil, data, meta, false); err != nil {
+			return nil, err
+		}
 	}
 
 	return &ActivityResult{

@@ -90,6 +90,10 @@ type ActivityData struct {
 	// ImportGearOutcome is set by the import that settled the gear.
 	ImportGearOutcome GearOutcome `json:"-"`
 
+	// MoreRecordings means that the file holds further recordings. The parser
+	// reads only the first.
+	MoreRecordings bool `json:"-"`
+
 	// Partial marks the values of an activity that shows only a part of the
 	// recording (PartOfRecording). A value it lacks is unknown for the part:
 	// what is stored stays.

@@ -147,6 +147,18 @@ func setReplacedFileIdentity(ctx context.Context, q Querier, id, fileHash, forma
 	return nil
 }
 
+// SetImportedTitleTx stores the title that the source gives an activity created in
+// the same transaction.
+func SetImportedTitleTx(ctx context.Context, tx pgx.Tx, userID, id, title string) error {
+	if title == "" {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `UPDATE activities SET title = $3 WHERE user_id = $1 AND id = $2`, userID, id, title); err != nil {
+		return fmt.Errorf("set imported title: %w", err)
+	}
+	return nil
+}
+
 // CompleteActivityImport consumes the exact pending attempt under the
 // post-process lock (or the recording lock for an aggregate).
 func (db *DB) CompleteActivityImport(ctx context.Context, userID, id, hash string) error {
