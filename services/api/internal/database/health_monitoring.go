@@ -97,6 +97,111 @@ func (db *DB) InsertMonitoringSamples(ctx context.Context, samples []model.Monit
 	return tx.Commit(ctx)
 }
 
+// SupplementMonitoringSamples adds the pulse, body battery and oxygen that a
+// platform names for one day of an account. Other fields are ignored. A value is
+// left out if one of its kind already stands in the same minute, whatever its
+// source: the platform only fills gaps. The result is how many values were added.
+//
+// What is already stored is read first, because that decompresses nothing. A day
+// without a gap is therefore not written to, and one with gaps can decompress only
+// samples of this account. The lock keeps two runs from filling the same gap.
+// InsertMonitoringSamples does not take it: values of a device are stored next to
+// those of the platform, and at the same time the rules there apply.
+func (db *DB) SupplementMonitoringSamples(ctx context.Context, userID string, day []model.MonitoringSample) (added int, err error) {
+	if len(day) == 0 {
+		return 0, nil
+	}
+	day = slices.SortedStableFunc(slices.Values(day), func(a, b model.MonitoringSample) int { return a.TS.Compare(b.TS) })
+	from := day[0].TS.Truncate(time.Minute)
+	to := day[len(day)-1].TS.Truncate(time.Minute).Add(time.Minute)
+	err = db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "health_monitoring:"+userID); err != nil {
+			return fmt.Errorf("lock monitoring samples: %w", err)
+		}
+		if err := forceCustomPlanTx(ctx, tx); err != nil {
+			return err
+		}
+		taken, err := monitoringMinutes(ctx, tx, userID, from, to)
+		if err != nil {
+			return err
+		}
+		var times []time.Time
+		var pulse, battery, oxygen []*int16
+		for _, s := range day {
+			minute := s.TS.Truncate(time.Minute).Unix()
+			free := func(kind int, value *int16) *int16 {
+				slot := monitoringSlot{minute, kind}
+				if value == nil || taken[slot] {
+					return nil
+				}
+				taken[slot] = true
+				added++
+				return value
+			}
+			before := added
+			p, b, o := free(0, s.HeartRate), free(1, s.BodyBattery), free(2, s.SpO2Pct)
+			if added > before {
+				times, pulse, battery, oxygen = append(times, s.TS), append(pulse, p), append(battery, b), append(oxygen, o)
+			}
+		}
+		if added == 0 {
+			return nil
+		}
+		// The time can belong to a stored sample without this value.
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO health_monitoring_samples (user_id, ts, heart_rate, body_battery, spo2_pct)
+			SELECT $1, ts, heart_rate, body_battery, spo2_pct
+			FROM unnest($2::timestamptz[], $3::smallint[], $4::smallint[], $5::smallint[]) AS sample(ts, heart_rate, body_battery, spo2_pct)
+			ORDER BY ts
+			ON CONFLICT (user_id, ts) DO UPDATE SET
+				heart_rate   = COALESCE(health_monitoring_samples.heart_rate,   EXCLUDED.heart_rate),
+				body_battery = COALESCE(health_monitoring_samples.body_battery, EXCLUDED.body_battery),
+				spo2_pct     = COALESCE(health_monitoring_samples.spo2_pct,     EXCLUDED.spo2_pct)
+		`, userID, times, pulse, battery, oxygen); err != nil {
+			return fmt.Errorf("supplement monitoring samples: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return added, nil
+}
+
+// monitoringSlot is a minute of the clock for one kind of value.
+type monitoringSlot struct {
+	minute int64 // start in Unix seconds
+	kind   int   // 0 pulse, 1 body battery, 2 oxygen
+}
+
+// monitoringMinutes returns the minutes before to, from from on, that have a
+// value, for each kind.
+func monitoringMinutes(ctx context.Context, tx pgx.Tx, userID string, from, to time.Time) (map[monitoringSlot]bool, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT ts, ARRAY[heart_rate IS NOT NULL, body_battery IS NOT NULL, spo2_pct IS NOT NULL]
+		FROM health_monitoring_samples
+		WHERE user_id = $1 AND ts >= $2 AND ts < $3
+	`, userID, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("query monitoring minutes: %w", err)
+	}
+	taken := map[monitoringSlot]bool{}
+	var at time.Time
+	var has []bool
+	_, err = pgx.ForEachRow(rows, []any{&at, &has}, func() error {
+		for kind, there := range has {
+			if there {
+				taken[monitoringSlot{at.Truncate(time.Minute).Unix(), kind}] = true
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read monitoring minutes: %w", err)
+	}
+	return taken, nil
+}
+
 func (db *DB) GetMonitoringSamples(ctx context.Context, userID string, from, to time.Time) ([]model.MonitoringSample, error) {
 	rows, err := db.Pool.Query(ctx, `
 		SELECT user_id, ts, heart_rate, activity_type, intensity,
