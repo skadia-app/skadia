@@ -455,6 +455,7 @@
     "aggregate_time_series",
     "analyze_route_points",
     "compare_periods",
+    "describe_sql",
     "find_gear",
     "gear_component_detail",
     "gear_list",
@@ -571,6 +572,7 @@
         "create_tag": "disabled_by_user",
         "delete_automation_rule": "disabled_by_user",
         "delete_tag": "disabled_by_user",
+        "describe_sql": "not_for_this_access",
         "disable_automation_rule": "disabled_by_user",
         "enable_automation_rule": "disabled_by_user",
         "merge_tags": "disabled_by_user",
@@ -658,6 +660,7 @@
         "create_tag": "disabled_by_user",
         "delete_automation_rule": "disabled_by_user",
         "delete_tag": "disabled_by_user",
+        "describe_sql": "not_for_this_access",
         "disable_automation_rule": "disabled_by_user",
         "enable_automation_rule": "disabled_by_user",
         "merge_tags": "disabled_by_user",
@@ -743,6 +746,7 @@
         "create_tag": "disabled_by_user",
         "delete_automation_rule": "disabled_by_user",
         "delete_tag": "disabled_by_user",
+        "describe_sql": "not_for_this_access",
         "disable_automation_rule": "disabled_by_user",
         "enable_automation_rule": "disabled_by_user",
         "merge_tags": "disabled_by_user",
@@ -830,6 +834,7 @@
         "create_tag": "disabled_by_user",
         "delete_automation_rule": "disabled_by_user",
         "delete_tag": "disabled_by_user",
+        "describe_sql": "not_for_this_access",
         "disable_automation_rule": "disabled_by_user",
         "enable_automation_rule": "disabled_by_user",
         "merge_tags": "disabled_by_user",
@@ -915,6 +920,7 @@
         "create_tag": "disabled_by_user",
         "delete_automation_rule": "disabled_by_user",
         "delete_tag": "disabled_by_user",
+        "describe_sql": "not_for_this_access",
         "disable_automation_rule": "disabled_by_user",
         "enable_automation_rule": "disabled_by_user",
         "merge_tags": "disabled_by_user",
@@ -1002,6 +1008,7 @@
         "create_tag": "disabled_by_user",
         "delete_automation_rule": "disabled_by_user",
         "delete_tag": "disabled_by_user",
+        "describe_sql": "not_for_this_access",
         "disable_automation_rule": "disabled_by_user",
         "enable_automation_rule": "disabled_by_user",
         "merge_tags": "disabled_by_user",
@@ -1087,6 +1094,7 @@
         "create_tag": "disabled_by_user",
         "delete_automation_rule": "disabled_by_user",
         "delete_tag": "disabled_by_user",
+        "describe_sql": "not_for_this_access",
         "disable_automation_rule": "disabled_by_user",
         "enable_automation_rule": "disabled_by_user",
         "merge_tags": "disabled_by_user",
@@ -1174,6 +1182,7 @@
         "create_tag": "disabled_by_user",
         "delete_automation_rule": "disabled_by_user",
         "delete_tag": "disabled_by_user",
+        "describe_sql": "not_for_this_access",
         "disable_automation_rule": "disabled_by_user",
         "enable_automation_rule": "disabled_by_user",
         "merge_tags": "disabled_by_user",
@@ -1276,6 +1285,7 @@
         "update_tag"
       ],
       "unavailable": {
+        "describe_sql": "not_for_this_access",
         "run_sql": "disabled_by_user"
       },
       "disabled_writes": 0
@@ -1362,7 +1372,9 @@
         "update_gear_metadata",
         "update_tag"
       ],
-      "unavailable": {},
+      "unavailable": {
+        "describe_sql": "not_for_this_access"
+      },
       "disabled_writes": 0
     },
     "writes_on_all admin=true sql=false": {
@@ -1447,6 +1459,7 @@
         "update_tag"
       ],
       "unavailable": {
+        "describe_sql": "not_for_this_access",
         "run_sql": "disabled_by_user"
       },
       "disabled_writes": 0
@@ -1533,7 +1546,9 @@
         "update_gear_metadata",
         "update_tag"
       ],
-      "unavailable": {},
+      "unavailable": {
+        "describe_sql": "not_for_this_access"
+      },
       "disabled_writes": 0
     },
     "writes_on_none admin=false sql=false": {
@@ -1601,6 +1616,7 @@
         "create_tag": "disabled_by_user",
         "delete_automation_rule": "disabled_by_user",
         "delete_tag": "disabled_by_user",
+        "describe_sql": "not_for_this_access",
         "disable_automation_rule": "disabled_by_user",
         "enable_automation_rule": "disabled_by_user",
         "merge_tags": "disabled_by_user",
@@ -1688,6 +1704,7 @@
         "create_tag": "disabled_by_user",
         "delete_automation_rule": "disabled_by_user",
         "delete_tag": "disabled_by_user",
+        "describe_sql": "not_for_this_access",
         "disable_automation_rule": "disabled_by_user",
         "enable_automation_rule": "disabled_by_user",
         "merge_tags": "disabled_by_user",
@@ -1773,6 +1790,7 @@
         "create_tag": "disabled_by_user",
         "delete_automation_rule": "disabled_by_user",
         "delete_tag": "disabled_by_user",
+        "describe_sql": "not_for_this_access",
         "disable_automation_rule": "disabled_by_user",
         "enable_automation_rule": "disabled_by_user",
         "merge_tags": "disabled_by_user",
@@ -1860,6 +1878,7 @@
         "create_tag": "disabled_by_user",
         "delete_automation_rule": "disabled_by_user",
         "delete_tag": "disabled_by_user",
+        "describe_sql": "not_for_this_access",
         "disable_automation_rule": "disabled_by_user",
         "enable_automation_rule": "disabled_by_user",
         "merge_tags": "disabled_by_user",
@@ -1946,6 +1965,7 @@
         "create_routing_profile_variant": "disabled_by_user",
         "delete_automation_rule": "disabled_by_user",
         "delete_tag": "disabled_by_user",
+        "describe_sql": "not_for_this_access",
         "disable_automation_rule": "disabled_by_user",
         "enable_automation_rule": "disabled_by_user",
         "merge_tags": "disabled_by_user",
@@ -2033,6 +2053,7 @@
         "create_routing_profile_variant": "disabled_by_user",
         "delete_automation_rule": "disabled_by_user",
         "delete_tag": "disabled_by_user",
+        "describe_sql": "not_for_this_access",
         "disable_automation_rule": "disabled_by_user",
         "enable_automation_rule": "disabled_by_user",
         "merge_tags": "disabled_by_user",
@@ -2118,6 +2139,7 @@
         "create_routing_profile_variant": "disabled_by_user",
         "delete_automation_rule": "disabled_by_user",
         "delete_tag": "disabled_by_user",
+        "describe_sql": "not_for_this_access",
         "disable_automation_rule": "disabled_by_user",
         "enable_automation_rule": "disabled_by_user",
         "merge_tags": "disabled_by_user",
@@ -2205,6 +2227,7 @@
         "create_routing_profile_variant": "disabled_by_user",
         "delete_automation_rule": "disabled_by_user",
         "delete_tag": "disabled_by_user",
+        "describe_sql": "not_for_this_access",
         "disable_automation_rule": "disabled_by_user",
         "enable_automation_rule": "disabled_by_user",
         "merge_tags": "disabled_by_user",

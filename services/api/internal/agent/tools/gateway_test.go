@@ -103,6 +103,18 @@ func recordingRegistry() (*Registry, map[string]int) {
 	return reg, calls
 }
 
+func outsideAssistant(t *testing.T, gateway *Gateway, catalog agent.ToolCatalog, tool *Tool) bool {
+	t.Helper()
+	if tool.Audience != AudienceExternal {
+		return false
+	}
+	err := gateway.Authorize(t.Context(), ToolExecutionRequest{Access: agent.Assistant(), UserID: "user", ToolName: tool.Name, Args: validArgs(tool)})
+	if !errors.Is(err, agent.ErrToolNotForAccess) || catalog.Unavailable[tool.Name] != agent.ToolUnavailableNotForAccess || offers(catalog, tool.Name) {
+		t.Errorf("%s must stay unavailable to the assistant: %v", tool.Name, err)
+	}
+	return true
+}
+
 func TestRevokedScopeClosesItsToolsInCatalogAndCall(t *testing.T) {
 	reg, calls := recordingRegistry()
 	for _, scope := range agent.ReadScopes() {
@@ -127,6 +139,9 @@ func TestRevokedScopeClosesItsToolsInCatalogAndCall(t *testing.T) {
 			clear(calls)
 			for _, name := range reg.Names() {
 				tool, _ := reg.Get(name)
+				if outsideAssistant(t, gateway, catalog, tool) {
+					continue
+				}
 				closed := slices.Contains(refused, name)
 				reason := ""
 				if closed {
@@ -377,6 +392,9 @@ func TestUnreadableRightsLeaveOnlyPublicTools(t *testing.T) {
 			clear(calls)
 			for _, name := range reg.Names() {
 				tool, _ := reg.Get(name)
+				if outsideAssistant(t, gateway, catalog, tool) {
+					continue
+				}
 				public := slices.Equal(tool.Rights.Areas, []agent.ReadScope{agent.ScopePublic})
 				err := gateway.Authorize(t.Context(), ToolExecutionRequest{Access: agent.Assistant(), UserID: "user", ToolName: name, Args: validArgs(tool)})
 				if public {

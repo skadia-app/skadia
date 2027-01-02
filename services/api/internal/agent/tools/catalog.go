@@ -96,7 +96,7 @@ func (r *Registry) catalog(req agent.ToolCatalogRequest, rights agent.AccessRigh
 			}
 			continue
 		}
-		if name == "run_sql" && !req.SQLEnabled {
+		if slices.Contains(tool.Rights.Areas, agent.ScopeSQL) && !req.SQLEnabled {
 			catalog.Unavailable[name] = agent.ToolUnavailableDisabledByUser
 			continue
 		}

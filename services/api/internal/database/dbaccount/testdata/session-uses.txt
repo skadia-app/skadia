@@ -28,7 +28,7 @@ cmd/restore/main.go run:database.New
 cmd/valuecheck_calibrate/main.go main:env:DATABASE_URL
 cmd/valuecheck_calibrate/main.go run:pgxpool.NewWithConfig
 internal/agent/audit.go *AuditWriter.beginAuditTx:BeginAuditSlot
-internal/agent/sql_agent.go *SQLAgent.ExecuteSQL:role
+internal/agent/sql_agent.go *SQLAgent.withSQLReader:role
 internal/agent/tools/actions.go *ExecutionEnvelope.completeWrite:InAgent
 internal/agent/tools/actions.go savedActions.start:SavedWork
 internal/agent/tools/bound_write.go *ExecutionEnvelope.inWriteSlot:BeginAuditSlot

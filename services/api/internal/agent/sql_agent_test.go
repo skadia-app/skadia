@@ -480,22 +480,20 @@ func TestSQLAgentSegmentsDoNotShowZoneConfirmations(t *testing.T) {
 func TestCollectRowsStopsAtRequestedLimit(t *testing.T) {
 	rows := &countingRows{total: 1000}
 
-	got, err := collectRows(rows, 101)
+	got, more, err := collectRows(rows, 100, false)
 	if err != nil {
 		t.Fatalf("collectRows: %v", err)
 	}
-	if len(got) != 101 {
-		t.Fatalf("row count = %d, want 101", len(got))
+	if len(got) != 100 || !more {
+		t.Fatalf("row count = %d, want 100 with overflow", len(got))
 	}
-	if rows.valuesCalls != 101 {
-		t.Fatalf("materialized rows = %d, want 101", rows.valuesCalls)
+	if rows.valuesCalls != 100 {
+		t.Fatalf("materialized rows = %d, want 100", rows.valuesCalls)
 	}
 	if rows.nextCalls != 101 {
 		t.Fatalf("Next calls = %d, want 101", rows.nextCalls)
 	}
-	if !rows.closed {
-		t.Fatal("rows were not closed after reaching the collection limit")
-	}
+	rows.Close()
 }
 
 // The driver delivers ids as 16 bytes. Reading them as text or binary must
@@ -519,7 +517,7 @@ func TestCollectRowsShowsIDsAsText(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer rows.Close()
-				got, err := collectRows(rows, 10)
+				got, _, err := collectRows(rows, 10, false)
 				if err != nil || len(got) != 1 {
 					t.Fatalf("rows = %v, %v", got, err)
 				}
@@ -555,7 +553,7 @@ func TestCollectRowsShowsIDsInRecordsAsText(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer rows.Close()
-			got, err := collectRows(rows, 10)
+			got, _, err := collectRows(rows, 10, false)
 			if err != nil || len(got) != 1 {
 				t.Fatalf("rows = %v, %v", got, err)
 			}
@@ -581,7 +579,7 @@ func TestCollectRowsRequiresUniqueNames(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				_, err = collectRows(rows, 10)
+				_, _, err = collectRows(rows, 10, false)
 				rows.Close()
 				code, hint, counts := SQLDiagnostic(err)
 				if unique && err != nil || !unique && (code != "sql_field" || !counts || hint != "Choose a unique name for every result column.") {

@@ -262,6 +262,9 @@ func (db *DB) Ping(ctx context.Context) error {
 	return db.Pool.Ping(ctx)
 }
 
+// MaxReadonlyMessageBytes caps each incoming message on the reader pool.
+const MaxReadonlyMessageBytes = 16 << 20
+
 func (db *DB) OpenReadonly(ctx context.Context, databaseURL string) error {
 	if strings.TrimSpace(databaseURL) == "" {
 		return fmt.Errorf("readonly database url is required")
@@ -271,6 +274,8 @@ func (db *DB) OpenReadonly(ctx context.Context, databaseURL string) error {
 	if err != nil {
 		return err
 	}
+	// Enforce the limit on the protocol header, before allocating the body.
+	config.ConnConfig.MaxProtocolMessageBodyLen = MaxReadonlyMessageBytes
 	owner := db.Pool.Config().ConnConfig
 	if config.ConnConfig.Database != owner.Database {
 		return fmt.Errorf("readonly connection must target the owner database")

@@ -55,6 +55,16 @@ func TestToolRequiresNameRegisteredTools(t *testing.T) {
 	}
 }
 
+func checkAssistantCatalog(t *testing.T, reg *Registry, catalog agent.ToolCatalog) {
+	t.Helper()
+	for _, name := range reg.Names() {
+		tool, _ := reg.Get(name)
+		if offers(catalog, name) != tool.Audience.includes(agent.Assistant()) {
+			t.Errorf("wrong visibility for %s in full assistant catalog: %s", name, catalog.Unavailable[name])
+		}
+	}
+}
+
 func TestCatalogVisibilityAndReasons(t *testing.T) {
 	reg := catalogTestRegistry()
 
@@ -76,9 +86,7 @@ func TestCatalogVisibilityAndReasons(t *testing.T) {
 	if all.DisabledWrites != 0 {
 		t.Errorf("DisabledWrites = %d with all writes enabled", all.DisabledWrites)
 	}
-	if len(all.Visible) != len(reg.Names()) {
-		t.Errorf("visible %d of %d tools for an admin with all writes", len(all.Visible), len(reg.Names()))
-	}
+	checkAssistantCatalog(t, reg, all)
 
 	noSQL := reg.Catalog(agent.ToolCatalogRequest{Access: agent.Assistant(), SQLEnabled: false, IsAdmin: true}, defaultRights(writeToolNames(reg)...), nil)
 	for _, info := range noSQL.Visible {

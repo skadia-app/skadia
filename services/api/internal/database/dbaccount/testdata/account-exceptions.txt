@@ -191,7 +191,7 @@ internal/tasks/lifecycle.go *Engine.runInstanceWithRecorder:timer # Cancels a ta
 
 # Settings of the login before it takes the role of an account, or on a connection that never takes one
 cmd/valuecheck_calibrate/schema.go global:set_config # Command-line tool with a connection of its own; the account role is not involved.
-internal/agent/sql_agent.go *SQLAgent.ExecuteSQL:set_config # Set by the login on the connection of the free queries before it takes the reader role.
+internal/agent/sql_agent.go *SQLAgent.withSQLReader:set_config # Set by the login on the connection of the free queries before it takes the reader role.
 internal/database/database.go openServerPool:set_config # Set by the login when a connection is opened.
 internal/database/dev_user.go global:set_config x6 # Development sign-in on a connection of the login.
 internal/database/request_tx.go *DB.withRequestActivityScope:set_config x4 # Scope of a request, set by the login before the statements of the account.

@@ -30,7 +30,7 @@ import (
 
 const (
 	maxRequestBytes = 1 << 20
-	maxResultChars  = 400_000
+	maxResultChars  = agent.ExternalResultChars
 	// maxToolName is the longest name the protocol allows.
 	maxToolName = 128
 	// totalTime limits a request from its arrival to its answer.

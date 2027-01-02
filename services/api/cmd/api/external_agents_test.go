@@ -566,7 +566,7 @@ func TestExternalAgentsWithAClient(t *testing.T) {
 	withTools(t, func(t *testing.T, s *agentServer) {
 		user := s.user(false)
 		s.exec(`UPDATE users SET timezone = 'Pacific/Auckland' WHERE id = $1`, user.id)
-		access := s.access(user, "gear")
+		access := s.access(user, "gear", "sql")
 		server := httptest.NewServer(s.router)
 		defer server.Close()
 		client := mcp.NewClient(&mcp.Implementation{Name: "synthetic", Version: "1"}, nil)
@@ -584,9 +584,23 @@ func TestExternalAgentsWithAClient(t *testing.T) {
 		if err != nil || len(list.Tools) == 0 || list.CacheScope != "private" {
 			t.Fatalf("list = %+v, %v", list, err)
 		}
-		result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "gear_list", Arguments: map[string]any{}})
-		if err != nil || result.IsError || len(result.Content) != 1 {
-			t.Errorf("call = %+v, %v", result, err)
+		call := func(name string, args map[string]any) string {
+			t.Helper()
+			result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
+			if err != nil || result.IsError || len(result.Content) != 1 {
+				t.Fatalf("%s failed: %v", name, err)
+			}
+			return result.Content[0].(*mcp.TextContent).Text
+		}
+		call("gear_list", map[string]any{})
+		var tables map[string][]agent.SQLColumn
+		if json.Unmarshal([]byte(call("describe_sql", map[string]any{})), &tables) != nil || len(tables["gear"]) == 0 || tables["activities"] != nil {
+			t.Fatal("unexpected schema for gear access")
+		}
+		text := call("run_sql", map[string]any{"sql": "SELECT repeat('ä', 190000) AS label FROM generate_series(1, 3)"})
+		notice, page, ok := strings.Cut(text, "\n\n")
+		if !ok || !strings.Contains(notice, "third parties") || !json.Valid([]byte(page)) || !strings.Contains(page, `"count":2`) || !strings.Contains(page, `"has_more":true`) {
+			t.Errorf("incomplete page: %.160s", text)
 		}
 	})
 }
@@ -600,4 +614,52 @@ func (k keyed) RoundTrip(r *http.Request) (*http.Response, error) {
 	r.Header.Set("Authorization", "Bearer "+k.key)
 	r.Host = "skadia.example"
 	return http.DefaultTransport.RoundTrip(r)
+}
+
+// A running client sees rights changes and workshop takeover on the next call.
+func TestExternalSQLDescription(t *testing.T) {
+	withTools(t, func(t *testing.T, s *agentServer) {
+		user := s.user(false)
+		access := s.access(user, "activities", "sql")
+		const name = "describe_sql"
+		if !slices.Contains(s.offer(access.Key).tools(), name) || slices.Contains(s.offered(user), name) {
+			t.Fatal("wrong audience for schema")
+		}
+		schema := func() map[string][]agent.SQLColumn {
+			t.Helper()
+			got := s.use(access.Key, name, `{}`)
+			var tables map[string][]agent.SQLColumn
+			if got.Result.IsError || json.Unmarshal([]byte(got.text()), &tables) != nil {
+				t.Fatalf("schema: %.160s", got.text())
+			}
+			return tables
+		}
+		tables := schema()
+		if len(tables["activities"]) == 0 || len(tables["osm_ways"]) == 0 || tables["gear"] != nil || tables["health_sleep"] != nil || tables["users"] != nil {
+			t.Error("wrong sources for activity access")
+		}
+		if !slices.ContainsFunc(tables["activities"], func(c agent.SQLColumn) bool { return c.Name == "avg_speed_ms" && c.Unit == "m/s" && c.Hint != "" }) {
+			t.Error("speed lacks unit or explanation")
+		}
+		if slices.ContainsFunc(tables["segment_efforts"], func(c agent.SQLColumn) bool { return c.Name == "personal_rank" }) {
+			t.Error("hidden column offered")
+		}
+		change := func(scopes string) {
+			s.want(http.StatusOK, "", user.token, http.MethodPut, "/agent/accesses/"+access.Access.ID, `{"name":"Synthetic agent","read_scopes":`+scopes+`}`)
+		}
+		change(`["gear","sql"]`)
+		tables = schema()
+		if tables["activities"] != nil || len(tables["gear_service_events"]) == 0 {
+			t.Error("stale areas")
+		}
+		s.exec(`INSERT INTO workshop_accounts(user_id,taken_over_at) VALUES($1,now()) ON CONFLICT(user_id) DO UPDATE SET taken_over_at=now()`, user.id)
+		tables = schema()
+		if tables["gear_service_events"] != nil || tables["gear_service_intervals"] != nil || len(tables["gear"]) == 0 {
+			t.Error("stale workshop sources")
+		}
+		change(`["gear"]`)
+		if slices.Contains(s.offer(access.Key).tools(), name) || !s.use(access.Key, name, `{}`).Result.IsError {
+			t.Error("still available after revocation")
+		}
+	})
 }

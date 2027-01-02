@@ -57,6 +57,7 @@ var readCases = map[string]struct{ args, has string }{
 	"search_routes":                  {`{"activity_id":"$tour$","days":36500}`, `Own Tour`},
 	"query_segments":                 {`{"query":"Climb","include_efforts":false}`, `Own Climb`},
 	"dry_run_rule":                   {`{"rule_id":"$rule$"}`, `"total_activities":3`},
+	"describe_sql":                   {`{}`, `"tags"`},
 	"run_sql":                        {`{"sql":"SELECT name FROM tags"}`, `Own Tag`},
 	"list_routing_profiles":          {`{}`, `Own Gravel`},
 	"resolve_user_location":          {`{"query":"Tag"}`, `Own Tag`},
@@ -145,7 +146,11 @@ func TestReadToolsKeepAccountsApart(t *testing.T) {
 	}
 	read := func(tool, args string) (agent.ToolRuntimeResult, error) {
 		ctx := dbaccount.Authenticated(t.Context(), own.userID, false, false)
-		out, err := b.gateway.Read(ctx, ReadRequest{Access: agent.Assistant(), UserID: own.userID, SessionID: uuid.NewString(),
+		access := agent.Assistant()
+		if def, _ := b.gateway.Registry.Get(tool); def.Audience == AudienceExternal {
+			access = agent.ExternalAccess(syntheticAccess)
+		}
+		out, err := b.gateway.Read(ctx, ReadRequest{Access: access, UserID: own.userID, SessionID: uuid.NewString(),
 			ToolName: tool, ToolCallID: uuid.NewString(), Args: json.RawMessage(args)})
 		return out.Result, err
 	}
