@@ -3,6 +3,8 @@ package tools
 import (
 	"reflect"
 	"testing"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 func TestApplyActivityFilters(t *testing.T) {
@@ -22,9 +24,9 @@ func TestApplyActivityFilters(t *testing.T) {
 		"a.sport_type = $2",
 		"a.sub_type = $3",
 		"a.is_virtual = $4",
-		"a.is_commute = $5",
+		database.CommuteSQL(true),
 	}
-	wantParams := []any{"user-1", "running", "trail", false, true}
+	wantParams := []any{"user-1", "running", "trail", false}
 	if !reflect.DeepEqual(conditions, wantConditions) {
 		t.Fatalf("conditions mismatch:\nwant %#v\ngot  %#v", wantConditions, conditions)
 	}

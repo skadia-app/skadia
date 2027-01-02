@@ -97,10 +97,10 @@ func TestBuildQueryActivitiesSQLFiltersByUserFirst(t *testing.T) {
 		"local_day <= $3::date",
 		"a.sport_type = $4",
 		"a.is_virtual = $5",
-		"a.is_commute = $6",
-		"a.distance_m >= $7",
-		"a.title ILIKE $8",
-		"aga.activity_id = a.id AND aga.user_id = a.user_id AND aga.role_key = 'primary' AND aga.gear_id = $9",
+		database.CommuteSQL(true),
+		"a.distance_m >= $6",
+		"a.title ILIKE $7",
+		"aga.activity_id = a.id AND aga.user_id = a.user_id AND aga.role_key = 'primary' AND aga.gear_id = $8",
 		"ORDER BY net.net_distance_m DESC NULLS LAST LIMIT 50",
 	} {
 		if !strings.Contains(sql, want) {
@@ -110,12 +110,12 @@ func TestBuildQueryActivitiesSQLFiltersByUserFirst(t *testing.T) {
 	if strings.Contains(sql, "gear_id = '"+gearID+"'") {
 		t.Fatalf("gear_id must be parameterized, got SQL:\n%s", sql)
 	}
-	wantParams := []any{"user-1", "2026-04-29", "2026-05-12", "running", false, true, 5500.0, "%trail%"}
-	if !reflect.DeepEqual(params[:8], wantParams) {
-		t.Fatalf("params prefix mismatch:\nwant %#v\ngot  %#v", wantParams, params[:8])
+	wantParams := []any{"user-1", "2026-04-29", "2026-05-12", "running", false, 5500.0, "%trail%"}
+	if !reflect.DeepEqual(params[:7], wantParams) {
+		t.Fatalf("params prefix mismatch:\nwant %#v\ngot  %#v", wantParams, params[:7])
 	}
-	if _, ok := params[8].(uuid.UUID); !ok {
-		t.Fatalf("gear_id param must be parsed uuid.UUID, got %T", params[8])
+	if _, ok := params[7].(uuid.UUID); !ok {
+		t.Fatalf("gear_id param must be parsed uuid.UUID, got %T", params[7])
 	}
 }
 

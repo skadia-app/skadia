@@ -40,6 +40,17 @@ func visibleUnlessNamed(conditions []string, named bool) []string {
 	return append(conditions, database.VisibleActivitySQL())
 }
 
+// commuteColumn is the value is_commute of a listed recording a. A filter knows
+// more than the flag of the recording, so its rows have the value it asked for.
+func commuteColumn(filter *bool) string {
+	if filter == nil {
+		return "a.is_commute"
+	}
+	return fmt.Sprintf("%t AS is_commute", *filter)
+}
+
+// applyActivityFilters limits the recordings of the user $1. For a filter on
+// commutes the activity row must be aliased as a.
 func applyActivityFilters(conditions []string, params []any, filters ActivityFilters) ([]string, []any) {
 	prefix := ""
 	if filters.TableAlias != "" {
@@ -66,13 +77,15 @@ func applyActivityFilters(conditions []string, params []any, filters ActivityFil
 		{"is_electric", filters.IsElectric},
 		{"is_indoor", filters.IsIndoor},
 		{"is_virtual", filters.IsVirtual},
-		{"is_commute", filters.IsCommute},
 	} {
 		if item.value == nil {
 			continue
 		}
 		params = append(params, *item.value)
 		conditions = append(conditions, fmt.Sprintf("%s%s = $%d", prefix, item.field, len(params)))
+	}
+	if filters.IsCommute != nil {
+		conditions = append(conditions, database.CommuteSQL(*filters.IsCommute))
 	}
 	if codes := normalizeAgentCountryCodes(filters.CountryCodes); len(codes) > 0 {
 		params = append(params, codes)

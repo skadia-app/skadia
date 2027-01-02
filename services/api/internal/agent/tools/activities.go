@@ -307,11 +307,6 @@ func executeQueryActivities(ctx context.Context, deps *Deps, userID string, raw 
 	for _, row := range rows {
 		activities = append(activities, formatRecording(row))
 	}
-	if args.IsCommute != nil {
-		// The list knows the flag of the recording only, and the tag can be set
-		// by hand without it.
-		latest = latestMatch{}
-	}
 	result := map[string]any{"activities": activities}
 	latest.addTo(result)
 	return w.withWindowCriteria(result), nil
@@ -509,7 +504,7 @@ func (args queryActivitiesArgs) query(userID string, w activityWindow, cal datab
 	}
 	sql := prefix + "SELECT " + activityRowColumns(plan.TitlePattern, "a.id") + ", a.sport_type, a.sub_type, a.started_at, local_day, " + otherTag +
 		activityMeasures + ", a.elapsed_time_s, a.avg_heart_rate, " +
-		"a.avg_speed_ms, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute, " + excludedFromStatsSQL + " " +
+		"a.avg_speed_ms, a.is_electric, a.is_indoor, a.is_virtual, " + commuteColumn(w.filters.IsCommute) + ", " + excludedFromStatsSQL + " " +
 		"FROM activities a " + activityNetJoin + cal.RecordingDayJoinSQL(&plan.Params) + " WHERE " + strings.Join(plan.Conditions, " AND ") + " " +
 		fmt.Sprintf("ORDER BY %s DESC NULLS LAST LIMIT %d", sortCol, args.limit())
 	return sql, plan.Params

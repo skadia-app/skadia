@@ -11,6 +11,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 func TestRegisterRouteToolsOwnershipSplit(t *testing.T) {
@@ -257,7 +259,7 @@ func TestBuildSearchRoutesSQLAppliesUserAndActivityFilters(t *testing.T) {
 		"a.user_id = $1",
 		"(a.start_city ILIKE $3 OR a.start_state ILIKE $3)",
 		"a.sport_type = $4",
-		"a.is_commute = $5",
+		database.CommuteSQL(true),
 	} {
 		if !strings.Contains(sql, want) {
 			t.Fatalf("SQL missing %q:\n%s", want, sql)
@@ -266,8 +268,8 @@ func TestBuildSearchRoutesSQLAppliesUserAndActivityFilters(t *testing.T) {
 	if limit != 50 {
 		t.Fatalf("limit = %d, want clamp to 50", limit)
 	}
-	if len(params) != 5 {
-		t.Fatalf("params len = %d, want 5", len(params))
+	if len(params) != 4 {
+		t.Fatalf("params len = %d, want 4", len(params))
 	}
 }
 

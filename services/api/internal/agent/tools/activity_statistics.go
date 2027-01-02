@@ -371,7 +371,7 @@ func (args queryRecordsArgs) query(userID string, w activityWindow, cal database
 		fmt.Sprintf("SELECT id, outing_id, outing_day, "+unitNetDistance+" AS net_distance_m, "+unitNetAscent+" AS net_elevation_gain_m, row_number() OVER (ORDER BY %s) AS position FROM units u WHERE %s ORDER BY %s LIMIT %d", order, filter.UnitWithSportSQL(), order, args.limit()) + ") " +
 		"SELECT " + activityRowColumns(pattern, "net.outing_id") + ", a.sport_type, a.sub_type, a.started_at, local_day, net.outing_day, " +
 		activityMeasures + ", a.elapsed_time_s, a.avg_heart_rate, a.max_heart_rate, " +
-		"a.avg_speed_ms, a.avg_power_w, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute, " + excludedFromStatsSQL + ", " +
+		"a.avg_speed_ms, a.avg_power_w, a.is_electric, a.is_indoor, a.is_virtual, " + commuteColumn(w.filters.IsCommute) + ", " + excludedFromStatsSQL + ", " +
 		recordValueSQL[recordType] + " AS record_value " +
 		`FROM ranked net JOIN activities a ON a.id = net.id AND a.user_id = $1
 		LEFT JOIN activities whole ON whole.id = net.outing_id AND whole.id <> a.id AND whole.user_id = a.user_id ` +

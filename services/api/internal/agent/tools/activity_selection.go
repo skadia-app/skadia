@@ -248,7 +248,7 @@ func (s activitySelection) samples(ctx context.Context, tx pgx.Tx, userID string
 	}
 	rows, err := statisticsRows(ctx, tx, "SELECT "+activityRowColumns(pattern, "")+", a.sport_type, a.sub_type, a.started_at, local_day, "+
 		activityMeasures+", a.elapsed_time_s, a.avg_heart_rate, "+
-		"a.avg_speed_ms, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute "+
+		"a.avg_speed_ms, a.is_electric, a.is_indoor, a.is_virtual, "+commuteColumn(s.filters.IsCommute)+" "+
 		"FROM activities a "+activityNetJoin+cal.RecordingDayJoinSQL(&params)+
 		" WHERE a.user_id = $1 AND a.id = ANY($2::uuid[]) ORDER BY a.started_at DESC NULLS LAST, a.id", params)
 	if err != nil {
@@ -381,7 +381,8 @@ func hasExplicitActivitySelection(criteria activitySelectionCriteria) bool {
 		len(criteria.CountryCodes) > 0
 }
 
-// recordingScope sets the reach of both title and tag criteria.
+// recordingScope sets the reach of both title and tag criteria. The filter on
+// commutes means the same in both (database.CommuteSQL).
 type recordingScope int
 
 const (
