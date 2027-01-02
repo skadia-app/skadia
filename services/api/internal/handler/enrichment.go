@@ -691,7 +691,8 @@ func (h *Handler) runGeocodingBackfill(ctx context.Context, userID, jobID string
 			}
 		}
 
-		result, err := enrichment.ReverseGeocodeWithSettings(ctx, h.DB, userID, settings, c.Lat, c.Lng)
+		result, err := enrichment.ReverseGeocodeWithSettings(ctx, h.DB, userID, settings,
+			enrichment.Spot{Lat: c.Lat, Lng: c.Lng, ActivityID: c.ID})
 		switch {
 		case err != nil:
 			slog.Warn("geocoding backfill: reverse-geocode failed",

@@ -145,7 +145,7 @@ func TestReverse_PublicEndpointConnectsToCheckedAddress(t *testing.T) {
 	defer srv.Close()
 	dialed := useEndpointLookup(t, srv, func(string) []string { return []string{"45.33.0.10"} })
 	for _, p := range providersAt("http://geo.example/reverse") {
-		if _, err := p.Reverse(t.Context(), 47.1, 11.2, ""); err != nil {
+		if _, err := p.Reverse(t.Context(), OutsidePosition{47.1, 11.2, true}, ""); err != nil {
 			t.Errorf("%s: %v", p.Name(), err)
 		}
 	}
@@ -165,7 +165,7 @@ func TestReverse_NameWithPrivateAddress(t *testing.T) {
 	defer srv.Close()
 	dialed := useEndpointLookup(t, srv, func(string) []string { return []string{"45.33.0.10", "10.0.0.5"} })
 	for _, p := range providersAt("http://geo.example/reverse") {
-		if _, err := p.Reverse(t.Context(), 47.1, 11.2, ""); !errors.Is(err, ErrInvalidBaseURL) {
+		if _, err := p.Reverse(t.Context(), OutsidePosition{47.1, 11.2, true}, ""); !errors.Is(err, ErrInvalidBaseURL) {
 			t.Errorf("%s: err = %v, want ErrInvalidBaseURL", p.Name(), err)
 		}
 	}
@@ -185,11 +185,11 @@ func TestReverse_NameThatTurnsPrivate(t *testing.T) {
 	answer := "45.33.0.10"
 	dialed := useEndpointLookup(t, srv, func(string) []string { return []string{answer} })
 	p := &Photon{BaseURL: "http://geo.example/reverse", Timeout: 2 * time.Second}
-	if _, err := p.Reverse(t.Context(), 47.1, 11.2, ""); err != nil {
+	if _, err := p.Reverse(t.Context(), OutsidePosition{47.1, 11.2, true}, ""); err != nil {
 		t.Fatal(err)
 	}
 	answer = "192.168.1.50"
-	if _, err := p.Reverse(t.Context(), 47.1, 11.2, ""); !errors.Is(err, ErrInvalidBaseURL) {
+	if _, err := p.Reverse(t.Context(), OutsidePosition{47.1, 11.2, true}, ""); !errors.Is(err, ErrInvalidBaseURL) {
 		t.Errorf("err = %v, want ErrInvalidBaseURL", err)
 	}
 	if got := dialed(); len(got) != 1 {
@@ -203,7 +203,7 @@ func TestReverse_RedirectToPrivateAddress(t *testing.T) {
 	defer srv.Close()
 	dialed := useEndpointLookup(t, srv, func(string) []string { return []string{"45.33.0.10"} })
 	p := &Nominatim{BaseURL: "http://geo.example/reverse", Timeout: 2 * time.Second}
-	if _, err := p.Reverse(t.Context(), 47.1, 11.2, ""); !errors.Is(err, ErrInvalidBaseURL) {
+	if _, err := p.Reverse(t.Context(), OutsidePosition{47.1, 11.2, true}, ""); !errors.Is(err, ErrInvalidBaseURL) {
 		t.Errorf("err = %v, want ErrInvalidBaseURL", err)
 	}
 	if got := dialed(); len(got) != 1 {
@@ -218,7 +218,7 @@ func TestReverse_RedirectToLocalName(t *testing.T) {
 	defer srv.Close()
 	dialed := useEndpointLookup(t, srv, func(string) []string { return []string{"45.33.0.10"} })
 	p := &Photon{BaseURL: "http://geo.example/reverse", Timeout: 2 * time.Second}
-	if _, err := p.Reverse(t.Context(), 47.1, 11.2, ""); !errors.Is(err, ErrInvalidBaseURL) {
+	if _, err := p.Reverse(t.Context(), OutsidePosition{47.1, 11.2, true}, ""); !errors.Is(err, ErrInvalidBaseURL) {
 		t.Errorf("err = %v, want ErrInvalidBaseURL", err)
 	}
 	if got := dialed(); len(got) != 1 {
@@ -252,7 +252,7 @@ func TestReverse_ErrorsDoNotRepeatTheAddress(t *testing.T) {
 	providers := providersAt(publicEndpoint(t, srv) + "/reverse?key=secret")
 	providers = append(providers, providersAt("http://geo.example:port/reverse?key=secret")...)
 	for _, p := range providers {
-		if _, err := p.Reverse(t.Context(), 47.1, 11.2, ""); err == nil || strings.Contains(err.Error(), "secret") {
+		if _, err := p.Reverse(t.Context(), OutsidePosition{47.1, 11.2, true}, ""); err == nil || strings.Contains(err.Error(), "secret") {
 			t.Errorf("%s: err = %v", p.Name(), err)
 		}
 	}

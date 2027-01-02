@@ -46,7 +46,7 @@ type fuEnv struct {
 
 type fuGeocoder struct{}
 
-func (fuGeocoder) Reverse(context.Context, *database.DB, string, float64, float64) (*enrichment.GeoResult, error) {
+func (fuGeocoder) Reverse(context.Context, *database.DB, string, enrichment.Spot) (*enrichment.GeoResult, error) {
 	return &enrichment.GeoResult{City: "Synthetic City", Country: "Synthetic Country", CountryCode: "ZZ"}, nil
 }
 

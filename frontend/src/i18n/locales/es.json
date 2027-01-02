@@ -6743,7 +6743,7 @@
       "description": "Servicio externo de reverse geocoding como fallback cuando los datos OSM locales no proporcionan un nombre de lugar.",
       "loadFailed": "No se pudieron cargar los ajustes.",
       "providerLabel": "Servicio",
-      "privacyNotice": "Si se activa, los puntos de inicio y fin y los lugares definidos a mano (redondeados a unos 75-110 m) se envían al servicio externo cuando a los datos OSM locales les falta allí la ciudad o el país.",
+      "privacyNotice": "Si se activa, los puntos de inicio y fin y los lugares definidos a mano (redondeados a unos 75-110 m) se envían al servicio externo cuando a los datos OSM locales les falta allí la ciudad o el país. Si una actividad empieza o termina en una zona privada, se usa el primer o el último punto fuera de ella. Los lugares definidos a mano en una zona y las actividades que están por completo dentro de zonas no se envían y se quedan sin nombre de lugar si los datos OSM locales no tienen ninguno.",
       "urlLabel": "URL del servidor (opcional)",
       "urlHelp": "Dejar vacío para el servicio público. Usa un valor propio solo con reverse proxy o self-hosting. El servidor debe ser accesible en una dirección pública.",
       "timeoutLabel": "Tiempo de espera",

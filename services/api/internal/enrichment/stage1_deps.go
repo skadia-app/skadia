@@ -18,7 +18,7 @@ type WeatherFetcher interface {
 // performed by ReverseGeocode. It exists so RunStage1 can be unit-tested
 // without a populated osm_boundaries table.
 type ReverseGeocoder interface {
-	Reverse(ctx context.Context, db *database.DB, userID string, lat, lng float64) (*GeoResult, error)
+	Reverse(ctx context.Context, db *database.DB, userID string, spot Spot) (*GeoResult, error)
 }
 
 // Stage1Deps bundles the external dependencies of RunStage1. A nil pointer or
@@ -42,8 +42,8 @@ func (defaultWeatherFetcher) FetchReadings(ctx context.Context, reqs []WeatherRe
 // function, preserving the production PostGIS + external-fallback path.
 type defaultReverseGeocoder struct{}
 
-func (defaultReverseGeocoder) Reverse(ctx context.Context, db *database.DB, userID string, lat, lng float64) (*GeoResult, error) {
-	return ReverseGeocode(ctx, db, userID, lat, lng)
+func (defaultReverseGeocoder) Reverse(ctx context.Context, db *database.DB, userID string, spot Spot) (*GeoResult, error) {
+	return ReverseGeocode(ctx, db, userID, spot)
 }
 
 // resolveStage1Deps returns concrete WeatherFetcher / ReverseGeocoder values,

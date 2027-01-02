@@ -89,7 +89,10 @@ type GeoResult struct {
 	CountryCode string
 }
 
-// ReverseGeocode finds city/state/country for a point.
+// Spot is the position ReverseGeocode looks up.
+type Spot = geocoding.Spot
+
+// ReverseGeocode finds city/state/country for a spot.
 //
 // Primary lookup: PostGIS ST_Contains against osm_boundaries. This requires
 // the user to have imported OSM data for the region — if the table is absent,
@@ -102,6 +105,11 @@ type GeoResult struct {
 // (reverse_geocode_cache), separated by provider and endpoint. Nominatim
 // additionally goes through a global 1-req/s rate limiter.
 //
+// The local lookup uses the position itself. The external provider gets only
+// what geocoding.OutsideZones allows for it: nothing that lies in a privacy
+// zone of the user, and for the end of a track the nearest recorded position
+// outside instead.
+//
 // userID may be empty — the external fallback is simply skipped in that case.
 //
 // Callers that reverse-geocode in a tight loop (e.g. the geocoding backfill
@@ -109,8 +117,8 @@ type GeoResult struct {
 // enrichment settings once and call ReverseGeocodeWithSettings instead — this
 // entry point re-reads settings on every invocation, which is fine for single
 // enrichments but wastes O(N) DB queries in a batch job (finding #72).
-func ReverseGeocode(ctx context.Context, db *database.DB, userID string, lat, lng float64) (*GeoResult, error) {
-	return ReverseGeocodeWithSettings(ctx, db, userID, nil, lat, lng)
+func ReverseGeocode(ctx context.Context, db *database.DB, userID string, spot Spot) (*GeoResult, error) {
+	return ReverseGeocodeWithSettings(ctx, db, userID, nil, spot)
 }
 
 // ReverseGeocodeWithSettings is identical to ReverseGeocode but accepts a
@@ -122,8 +130,8 @@ func ReverseGeocode(ctx context.Context, db *database.DB, userID string, lat, ln
 // or no country code and the external fallback fires. Stale settings (e.g. provider turned
 // off by the user mid-run) are the caller's responsibility: the geocoding
 // backfill handler re-reads + re-passes fresh settings every 25 iterations.
-func ReverseGeocodeWithSettings(ctx context.Context, db *database.DB, userID string, settings *model.EnrichmentSettings, lat, lng float64) (*GeoResult, error) {
-	result := postgisReverseGeocode(ctx, db, lat, lng)
+func ReverseGeocodeWithSettings(ctx context.Context, db *database.DB, userID string, settings *model.EnrichmentSettings, spot Spot) (*GeoResult, error) {
+	result := postgisReverseGeocode(ctx, db, spot.Lat, spot.Lng)
 
 	// Fallback only runs if PostGIS didn't produce a city or a country code.
 	// State/country without a city is not useful for start_city enrichment,
@@ -141,7 +149,7 @@ func ReverseGeocodeWithSettings(ctx context.Context, db *database.DB, userID str
 		return result, nil
 	}
 
-	fallback := externalReverseGeocode(ctx, db, userID, settings, lat, lng)
+	fallback := externalReverseGeocode(ctx, db, userID, settings, spot)
 	if fallback == nil {
 		return result, nil
 	}
@@ -160,36 +168,52 @@ func needsExternalGeocode(local *GeoResult) bool {
 }
 
 // mergeGeoResults fills gaps in the local PostGIS result from the external
-// fallback; local values always win. Country name and code stay a pair from
-// one source: without a local country both come from the fallback, and a
-// fallback code completes a local country name only when it is verifiably the
-// same country — the local name is a known name of that code, or both
-// sources report the same name. Otherwise the local country keeps no code
-// rather than combining a local name with another country's code (e.g. near
-// a border, where the fallback's coordinate cache can resolve the neighbour).
+// fallback; local values win. The fallback can describe another position, near
+// a privacy zone or within its coordinate grid, so places of two countries are
+// never combined:
+//   - if both countries are known, the fallback adds only to the same one
+//     (sameCountry), otherwise the local result stays as it is;
+//   - without a local country, a fallback with a city is taken as a whole. One
+//     without adds its country, name and code from one source, to the local city.
 func mergeGeoResults(local, fallback *GeoResult) *GeoResult {
 	if local == nil {
-		merged := *fallback
-		return &merged
+		local = &GeoResult{}
 	}
 	merged := *local
+	knowsCountry := local.Country != "" || local.CountryCode != ""
+	switch {
+	case !knowsCountry && fallback.City != "":
+		merged = *fallback
+		return &merged
+	case !knowsCountry:
+		merged.Country = fallback.Country
+		merged.CountryCode = fallback.CountryCode
+	case fallback.Country == "" && fallback.CountryCode == "":
+	case !sameCountry(local, fallback):
+		return &merged
+	case merged.CountryCode == "":
+		merged.CountryCode = strings.ToUpper(strings.TrimSpace(fallback.CountryCode))
+	}
 	if merged.City == "" {
 		merged.City = fallback.City
 	}
 	if merged.State == "" {
 		merged.State = fallback.State
 	}
-	switch {
-	case merged.Country == "" && merged.CountryCode == "":
-		merged.Country = fallback.Country
-		merged.CountryCode = fallback.CountryCode
-	case merged.CountryCode == "" && fallback.CountryCode != "":
-		if database.CountryNameMatchesCode(merged.Country, fallback.CountryCode) ||
-			database.SameCountryName(merged.Country, fallback.Country) {
-			merged.CountryCode = strings.ToUpper(strings.TrimSpace(fallback.CountryCode))
-		}
-	}
 	return &merged
+}
+
+// sameCountry reports whether two results verifiably name the same country: by
+// their codes if both have one, else by equal names or a name known for the
+// code of the other.
+func sameCountry(a, b *GeoResult) bool {
+	codeA, codeB := strings.TrimSpace(a.CountryCode), strings.TrimSpace(b.CountryCode)
+	if codeA != "" && codeB != "" {
+		return strings.EqualFold(codeA, codeB)
+	}
+	return database.SameCountryName(a.Country, b.Country) ||
+		database.CountryNameMatchesCode(a.Country, codeB) ||
+		database.CountryNameMatchesCode(b.Country, codeA)
 }
 
 // postgisReverseGeocode runs the osm_boundaries ST_Contains query. Returns nil
@@ -260,15 +284,16 @@ func postgisReverseGeocode(ctx context.Context, db *database.DB, lat, lng float6
 }
 
 // externalReverseGeocode performs the opt-in external provider lookup. Returns
-// nil when the user has the feature disabled ("off"), when the cache/provider
-// call fails, or when neither yields data. On success it also writes the
+// nil when the user has the feature disabled ("off"), when nothing about the
+// spot may be sent (geocoding.OutsideZones), when the cache/provider call
+// fails, or when neither yields data. On success it also writes the
 // result back to the cache (including negative results).
 //
 // `preloaded` may be nil — in that case the function loads enrichment settings
 // itself (matches the single-shot path used by Stage-1). Callers that batch-
 // process many activities should pass a pre-loaded snapshot to avoid O(N) DB
 // queries against user_enrichment_settings (finding #72).
-func externalReverseGeocode(ctx context.Context, db *database.DB, userID string, preloaded *model.EnrichmentSettings, lat, lng float64) *GeoResult {
+func externalReverseGeocode(ctx context.Context, db *database.DB, userID string, preloaded *model.EnrichmentSettings, spot Spot) *GeoResult {
 	settings := preloaded
 	if settings == nil {
 		loaded, err := db.GetEnrichmentSettings(ctx, userID)
@@ -287,7 +312,12 @@ func externalReverseGeocode(ctx context.Context, db *database.DB, userID string,
 		slog.Warn("reverse geocode fallback: build provider failed", "error", err, "provider", settings.GeocodeFallbackProvider)
 		return nil
 	}
-	return convertResult(reverseThroughCache(ctx, geocoding.NewCache(db.Pool), provider, lat, lng))
+	at, err := geocoding.OutsideZones(ctx, db.Pool, userID, spot)
+	if err != nil {
+		slog.Warn("reverse geocode fallback: privacy zones not checked, nothing sent", "user_id", userID, "error", err)
+		return nil
+	}
+	return convertResult(geocoding.NewCache(db.Pool).Reverse(ctx, provider, at))
 }
 
 // ownGeocodeEndpoint returns the endpoint the user entered, "" for the public
@@ -297,37 +327,6 @@ func ownGeocodeEndpoint(s *model.EnrichmentSettings) string {
 		return ""
 	}
 	return strings.TrimSpace(*s.GeocodeFallbackURL)
-}
-
-// reverseThroughCache asks provider unless cache knows the answer. It returns
-// nil if there is no place or the request failed.
-func reverseThroughCache(ctx context.Context, cache *geocoding.Cache, provider geocoding.Provider, lat, lng float64) *geocoding.Result {
-	// Cache hit → return early (including cached negative results).
-	if cached, found, err := cache.Lookup(ctx, lat, lng, provider); err != nil {
-		slog.Warn("reverse geocode cache lookup failed", "error", err)
-	} else if found {
-		if cached.Empty() {
-			return nil
-		}
-		return cached
-	}
-
-	// Outbound request (rate-limited inside the provider for Nominatim).
-	result, err := provider.Reverse(ctx, lat, lng, "de,en")
-	if err != nil {
-		slog.Warn("reverse geocode fallback request failed",
-			"provider", provider.Name(), "error", err, "lat", geocoding.RoundCoord(lat), "lng", geocoding.RoundCoord(lng))
-		return nil
-	}
-
-	// Cache BOTH positive and negative results.
-	if storeErr := cache.Store(ctx, lat, lng, provider, result); storeErr != nil {
-		slog.Warn("reverse geocode cache store failed", "error", storeErr)
-	}
-	if result == nil || result.Empty() {
-		return nil
-	}
-	return result
 }
 
 func buildProvider(s *model.EnrichmentSettings) (geocoding.Provider, error) {

@@ -48,7 +48,11 @@ type photonResponse struct {
 }
 
 // Reverse implements Provider.
-func (p *Photon) Reverse(ctx context.Context, lat, lng float64, lang string) (*Result, error) {
+func (p *Photon) Reverse(ctx context.Context, at OutsidePosition, lang string) (*Result, error) {
+	lat, lng, err := at.coordinates()
+	if err != nil {
+		return nil, fmt.Errorf("photon: %w", err)
+	}
 	// Validate BEFORE waiting on the rate limiter so a misconfigured base
 	// URL doesn't burn a bucket token. Same rationale as nominatim.go.
 	base := p.BaseURL
@@ -60,8 +64,6 @@ func (p *Photon) Reverse(ctx context.Context, lat, lng float64, lang string) (*R
 		return nil, fmt.Errorf("photon base url: %w", err)
 	}
 
-	lat = RoundCoord(lat)
-	lng = RoundCoord(lng)
 	if lang == "" {
 		// The same default as Nominatim.
 		lang = "de,en"

@@ -117,8 +117,9 @@ func (h *Handler) UpdateActivity(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) reverseManualLocationCountry(ctx context.Context, userID string, lat, lng float64) (*enrichment.GeoResult, error) {
+	spot := enrichment.Spot{Lat: lat, Lng: lng}
 	if h.Stage1Deps != nil && h.Stage1Deps.Geocoder != nil {
-		return h.Stage1Deps.Geocoder.Reverse(ctx, h.DB, userID, lat, lng)
+		return h.Stage1Deps.Geocoder.Reverse(ctx, h.DB, userID, spot)
 	}
-	return enrichment.ReverseGeocode(ctx, h.DB, userID, lat, lng)
+	return enrichment.ReverseGeocode(ctx, h.DB, userID, spot)
 }

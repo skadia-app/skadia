@@ -247,7 +247,7 @@ func (offlineImport) FetchReadings(context.Context, []enrichment.WeatherRequest)
 	return nil, nil
 }
 
-func (offlineImport) Reverse(context.Context, *database.DB, string, float64, float64) (*enrichment.GeoResult, error) {
+func (offlineImport) Reverse(context.Context, *database.DB, string, enrichment.Spot) (*enrichment.GeoResult, error) {
 	return nil, nil
 }
 

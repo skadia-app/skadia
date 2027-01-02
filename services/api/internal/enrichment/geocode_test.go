@@ -217,6 +217,30 @@ func TestMergeGeoResults(t *testing.T) {
 			want:     GeoResult{City: "Ort", Country: "Deutschland"},
 		},
 		{
+			name:     "places of another country are not mixed in",
+			local:    &GeoResult{Country: "Deutschland", CountryCode: "DE"},
+			fallback: &GeoResult{City: "Ort", State: "Land", Country: "Österreich", CountryCode: "AT"},
+			want:     GeoResult{Country: "Deutschland", CountryCode: "DE"},
+		},
+		{
+			name:     "places of another country are not mixed in without a local code",
+			local:    &GeoResult{Country: "Deutschland"},
+			fallback: &GeoResult{City: "Ort", State: "Land", Country: "Österreich", CountryCode: "AT"},
+			want:     GeoResult{Country: "Deutschland"},
+		},
+		{
+			name:     "fallback without a country fills the gaps",
+			local:    &GeoResult{Country: "Deutschland", CountryCode: "DE"},
+			fallback: &GeoResult{City: "Ort", State: "Land"},
+			want:     GeoResult{City: "Ort", State: "Land", Country: "Deutschland", CountryCode: "DE"},
+		},
+		{
+			name:     "no local country takes a fallback with a city as a whole",
+			local:    &GeoResult{City: "Ort", State: "Land"},
+			fallback: &GeoResult{City: "Town", State: "Region", Country: "Österreich", CountryCode: "AT"},
+			want:     GeoResult{City: "Town", State: "Region", Country: "Österreich", CountryCode: "AT"},
+		},
+		{
 			name:     "no local country takes name and code together",
 			local:    &GeoResult{City: "Ort"},
 			fallback: &GeoResult{Country: "Österreich", CountryCode: "AT"},

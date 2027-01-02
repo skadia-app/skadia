@@ -159,7 +159,7 @@ func (noopWeatherFetcher) FetchReadings(_ context.Context, _ []enrichment.Weathe
 // noopReverseGeocoder satisfies enrichment.ReverseGeocoder without DB/network calls.
 type noopReverseGeocoder struct{}
 
-func (noopReverseGeocoder) Reverse(_ context.Context, _ *database.DB, _ string, _, _ float64) (*enrichment.GeoResult, error) {
+func (noopReverseGeocoder) Reverse(_ context.Context, _ *database.DB, _ string, _ enrichment.Spot) (*enrichment.GeoResult, error) {
 	return nil, nil
 }
 

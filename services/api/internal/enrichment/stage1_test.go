@@ -63,9 +63,9 @@ type fakeGeocoder struct {
 	err    error
 }
 
-func (f *fakeGeocoder) Reverse(ctx context.Context, db *database.DB, userID string, lat, lng float64) (*GeoResult, error) {
+func (f *fakeGeocoder) Reverse(ctx context.Context, db *database.DB, userID string, spot Spot) (*GeoResult, error) {
 	f.calls++
-	f.lats = append(f.lats, lat)
+	f.lats = append(f.lats, spot.Lat)
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -76,9 +76,9 @@ type fakeGeocoderByLng struct {
 	calls int
 }
 
-func (f *fakeGeocoderByLng) Reverse(ctx context.Context, db *database.DB, userID string, lat, lng float64) (*GeoResult, error) {
+func (f *fakeGeocoderByLng) Reverse(ctx context.Context, db *database.DB, userID string, spot Spot) (*GeoResult, error) {
 	f.calls++
-	if lng > 8 {
+	if spot.Lng > 8 {
 		return &GeoResult{City: "End", Country: "Italy", CountryCode: "IT"}, nil
 	}
 	return &GeoResult{City: "Start", Country: "Switzerland", CountryCode: "CH"}, nil

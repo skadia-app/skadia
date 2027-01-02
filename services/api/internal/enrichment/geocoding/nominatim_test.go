@@ -76,7 +76,7 @@ func TestNominatimReverse_CityFallback(t *testing.T) {
 			// test isolation (without the restore, a subsequent test that
 			// relies on burst=1 would see a leaked wide bucket).
 			withRelaxedLimiters(t)
-			got, err := n.Reverse(context.Background(), 47.26891234, 11.3931112, "de")
+			got, err := n.Reverse(context.Background(), OutsidePosition{47.269, 11.393, true}, "de")
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -101,7 +101,7 @@ func TestNominatimReverse_EmptyResponse(t *testing.T) {
 
 	n := &Nominatim{BaseURL: publicEndpoint(t, srv), Timeout: 2 * time.Second}
 	withRelaxedLimiters(t)
-	got, err := n.Reverse(context.Background(), 0, 0, "de")
+	got, err := n.Reverse(context.Background(), OutsidePosition{0, 0, true}, "de")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -117,7 +117,7 @@ func TestNominatimReverse_EmptyResponse(t *testing.T) {
 func TestNominatimReverse_RejectsPrivateBaseURL(t *testing.T) {
 	n := &Nominatim{BaseURL: "http://127.0.0.1:5432/reverse", Timeout: 2 * time.Second}
 	withRelaxedLimiters(t)
-	_, err := n.Reverse(context.Background(), 1, 1, "de")
+	_, err := n.Reverse(context.Background(), OutsidePosition{1, 1, true}, "de")
 	if err == nil {
 		t.Fatal("expected SSRF-rejection error, got nil")
 	}
@@ -135,7 +135,7 @@ func TestNominatimReverse_HTTPError(t *testing.T) {
 
 	n := &Nominatim{BaseURL: publicEndpoint(t, srv), Timeout: 2 * time.Second}
 	withRelaxedLimiters(t)
-	_, err := n.Reverse(context.Background(), 1, 1, "de")
+	_, err := n.Reverse(context.Background(), OutsidePosition{1, 1, true}, "de")
 	if err == nil {
 		t.Fatal("expected error on 429, got nil")
 	}
@@ -155,7 +155,7 @@ func TestNominatimReverse_ErrorKeyBody(t *testing.T) {
 
 	n := &Nominatim{BaseURL: publicEndpoint(t, srv), Timeout: 2 * time.Second}
 	withRelaxedLimiters(t)
-	got, err := n.Reverse(context.Background(), 1, 1, "de")
+	got, err := n.Reverse(context.Background(), OutsidePosition{1, 1, true}, "de")
 	if err != nil {
 		t.Fatalf("unexpected error for error-body response: %v", err)
 	}
@@ -180,7 +180,7 @@ func TestNominatimReverse_BaseURLWithFragment(t *testing.T) {
 	// produced "…/reverse#frag?lat=…" which servers dropped entirely.
 	n := &Nominatim{BaseURL: publicEndpoint(t, srv) + "/reverse#section", Timeout: 2 * time.Second}
 	withRelaxedLimiters(t)
-	got, err := n.Reverse(context.Background(), 48.2, 16.37, "de")
+	got, err := n.Reverse(context.Background(), OutsidePosition{48.2, 16.37, true}, "de")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -215,7 +215,7 @@ func TestNominatimReverse_AddsReversePathToABareAddress(t *testing.T) {
 		{"/nominatim", "/nominatim", ""},
 	} {
 		n := &Nominatim{BaseURL: base + tt.entered, Timeout: 2 * time.Second}
-		if _, err := n.Reverse(context.Background(), 47.2, 11.4, "de"); err != nil {
+		if _, err := n.Reverse(context.Background(), OutsidePosition{47.2, 11.4, true}, "de"); err != nil {
 			t.Fatalf("entered %q: %v", tt.entered, err)
 		}
 		if path != tt.path || key != tt.key {
