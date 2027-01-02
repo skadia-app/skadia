@@ -33,6 +33,8 @@ type scheduleRow struct {
 	LastError           *string
 	LastJobID           *string
 	ConsecutiveFailures int
+	// DisabledRunRequestedAt survives completion by older workers.
+	DisabledRunRequestedAt *time.Time
 	// Interactive marks the once schedule of a run its owner started
 	// directly (StartUserRun).
 	Interactive  bool
@@ -43,7 +45,7 @@ type scheduleRow struct {
 const scheduleCols = `s.id::text, s.task_key, s.scope, s.user_id::text, s.builtin_key, s.retired, s.label, s.params,
 	s.kind, s.interval_seconds, s.cal_frequency, s.cal_every, to_char(s.cal_anchor, 'YYYY-MM-DD'),
 	s.cal_weekday, s.cal_day, to_char(s.cal_time, 'HH24:MI'), s.timezone, s.run_at, s.event_key,
-	s.pending_event, s.enabled, s.next_run_at, s.rerun_requested, s.ignore_window_once, s.next_trigger,
+	s.pending_event, s.enabled, s.next_run_at, s.disabled_run_requested_at, s.rerun_requested, s.ignore_window_once, s.next_trigger,
 	s.requested_by::text, s.retry_attempt, s.last_run_at, s.last_status, s.last_error, s.last_job_id::text,
 	s.consecutive_failures, s.interactive`
 
@@ -75,7 +77,7 @@ func scanSchedule(row rowScanner, extra ...any) (scheduleRow, error) {
 		&r.ID, &r.TaskKey, &r.Scope, &r.UserID, &r.BuiltinKey, &r.Retired, &r.Label, &r.Params,
 		&r.Timing.Kind, &t.interval, &t.freq, &t.every, &t.anchor,
 		&t.weekday, &t.day, &t.clock, &t.tz, &r.Timing.RunAt, &t.eventKey,
-		&r.PendingEvent, &r.Enabled, &r.NextRunAt, &r.RerunRequested, &r.IgnoreWindowOnce, &r.NextTrigger,
+		&r.PendingEvent, &r.Enabled, &r.NextRunAt, &r.DisabledRunRequestedAt, &r.RerunRequested, &r.IgnoreWindowOnce, &r.NextTrigger,
 		&r.RequestedBy, &r.RetryAttempt, &r.LastRunAt, &r.LastStatus, &r.LastError, &r.LastJobID,
 		&r.ConsecutiveFailures, &r.Interactive,
 	}

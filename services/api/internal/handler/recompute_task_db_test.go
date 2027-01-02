@@ -692,4 +692,9 @@ func TestRecomputeTaskDB_StatusOfRestartsAndSkips(t *testing.T) {
 			t.Fatalf("%s after a skipped run = %v", target, body)
 		}
 	}
+	exec(`UPDATE task_schedules SET enabled=false, next_run_at=NULL, disabled_run_requested_at=now() WHERE id=$1::uuid`, planned.ID)
+	if body := status(statusPath + "?schedule_id=" + planned.ID); body["status"] != "waiting" || body["wait_reason"] != "queued" || body["due_at"] == nil {
+		t.Fatalf("disabled pending schedule = %v", body)
+	}
+
 }

@@ -422,7 +422,7 @@ describe('AdminTasksSubTab', () => {
     )
   })
 
-  it('blocks run-now for a schedule or task that is switched off and explains why', async () => {
+  it('runs a disabled schedule but keeps a disabled task blocked', async () => {
     mocks.tasks = [
       def({}),
       def({
@@ -434,9 +434,14 @@ describe('AdminTasksSubTab', () => {
         disabled_reason_code: 'osm_index_maintenance_off',
       }),
     ]
-    mocks.schedules = [sched({ enabled: false }), sched({ id: 'idx', task_key: 'maintenance.osm_required_indexes' })]
+    mocks.schedules = [
+      sched({ enabled: false, run_now_allowed: true }),
+      sched({ id: 'idx', task_key: 'maintenance.osm_required_indexes' }),
+    ]
     render(<AdminTasksSubTab />, { wrapper })
-    expect(await screen.findByRole('button', { name: 'Jetzt ausführen: Kartendaten aktualisieren' })).toBeDisabled()
+    mocks.runTaskScheduleNow.mockResolvedValueOnce({ status: 'requested' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Jetzt ausführen: Kartendaten aktualisieren' }))
+    expect(mocks.runTaskScheduleNow).toHaveBeenCalledWith('osm')
     const idxName = getTaskLabel('maintenance.osm_required_indexes')
     expect(screen.getByRole('button', { name: `Jetzt ausführen: ${idxName}` })).toBeDisabled()
     expect(
@@ -763,6 +768,15 @@ describe('AdminTasksSubTab', () => {
     expect(
       within(row).getByText('Abgeschaltet, weil der Besitzer diese Aufgabe nicht mehr ausführen darf'),
     ).toBeInTheDocument()
+  })
+
+  it('shows a pending request on a disabled user schedule and allows stopping it', async () => {
+    mocks.userSchedules = [userSched({ enabled: false, run_now_pending: true })]
+    render(<AdminTasksSubTab />, { wrapper })
+    await userEvent.click(await screen.findByRole('tab', { name: 'Nutzer-Aufgaben' }))
+    const row = (await screen.findByText('Anna Beispiel')).closest('tr') as HTMLElement
+    expect(within(row).getByText('Lauf angefordert')).toBeInTheDocument()
+    expect(within(row).getByRole('button', { name: /Deaktivieren/ })).toBeEnabled()
   })
 
   it("disables a user's schedule after confirmation", async () => {

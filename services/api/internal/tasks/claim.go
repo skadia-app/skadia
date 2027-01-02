@@ -112,9 +112,10 @@ func (e *Engine) claimOne(ctx context.Context, keys, skipped []string) (claimRes
 	s, err := scanSchedule(tx.QueryRow(ctx, `
 		SELECT `+scheduleCols+`, now()
 		  FROM task_schedules s
-		 WHERE s.enabled AND NOT s.retired AND s.next_run_at <= now()
+		 WHERE NOT s.retired AND ((s.enabled AND s.next_run_at <= now())
+		       OR (NOT s.enabled AND s.disabled_run_requested_at IS NOT NULL))
 		   AND s.id <> ALL($1::uuid[]) AND s.task_key = ANY($2::text[])
-		 ORDER BY s.next_run_at
+		 ORDER BY CASE WHEN s.enabled THEN s.next_run_at ELSE s.disabled_run_requested_at END
 		 FOR UPDATE SKIP LOCKED
 		 LIMIT 1`, skipped, keys), &now)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -126,6 +127,16 @@ func (e *Engine) claimOne(ctx context.Context, keys, skipped []string) (claimRes
 	def, ok := e.cat.Lookup(s.TaskKey)
 	if !ok || def.Locality != Cluster {
 		return claimSkipped, s.ID, nil
+	}
+
+	if !s.Enabled {
+		// Use the same execution path as an enabled manual request. Only
+		// the explicit timestamp selected above can authorize this run.
+		if err := s.checkRequest(directRunNow); err != nil {
+			return claimSkipped, s.ID, nil
+		}
+		s.NextRunAt, s.NextTrigger = s.DisabledRunRequestedAt, new(TriggerManual)
+		s.IgnoreWindowOnce, s.RetryAttempt = true, 0
 	}
 
 	// 1. Preconditions that leave the schedule due.
@@ -176,7 +187,8 @@ func (e *Engine) claimOne(ctx context.Context, keys, skipped []string) (claimRes
 		if !permitted {
 			if _, err := tx.Exec(ctx, `
 				UPDATE task_schedules SET enabled = false, next_run_at = NULL, next_trigger = NULL,
-				       last_error = $2, updated_at = now()
+				       disabled_run_requested_at = NULL, requested_by = NULL, ignore_window_once = false,
+				       rerun_requested = false, last_error = $2, updated_at = now()
 				 WHERE id = $1::uuid`, s.ID, CodeOwnerNotAllow); err != nil {
 				return claimNone, "", err
 			}
@@ -273,7 +285,8 @@ func (e *Engine) claimOne(ctx context.Context, keys, skipped []string) (claimRes
 	if _, err := tx.Exec(ctx, `
 		UPDATE task_schedules
 		   SET last_run_at = now(), last_job_id = $2::uuid, ignore_window_once = false,
-		       next_run_at = NULL, next_trigger = NULL, pending_event = NULL, updated_at = now()
+		       next_run_at = NULL, next_trigger = NULL, disabled_run_requested_at = NULL,
+		       pending_event = NULL, updated_at = now()
 		 WHERE id = $1::uuid`, s.ID, jobID); err != nil {
 		return claimNone, "", err
 	}
@@ -287,7 +300,7 @@ func (e *Engine) claimOne(ctx context.Context, keys, skipped []string) (claimRes
 		// The heartbeat failed for FenceAfter while the claim ran: peers may
 		// judge this worker dead before fencing would stop the run, so it is
 		// not started (see endUnstartedRun).
-		e.endUnstartedRun(ctx, jobID, def.Key)
+		e.endUnstartedRun(ctx, jobID, s)
 		return claimStarted, s.ID, nil
 	}
 	params := s.Params
@@ -330,10 +343,11 @@ func (e *Engine) claimVolumes(ctx context.Context, tx pgx.Tx, d *Definition) (vo
 // its trigger and event, counts no failure and notifies nobody, and the
 // next run continues the period of this one. A failure here leaves the
 // row running on this worker for the heartbeat or the reaper to end.
-func (e *Engine) endUnstartedRun(ctx context.Context, jobID, key string) {
+func (e *Engine) endUnstartedRun(ctx context.Context, jobID string, before scheduleRow) {
+	key := before.TaskKey
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), e.t.StatementTO)
 	defer cancel()
-	ok, err := e.completeRun(cctx, completion{jobID: jobID, expectedWorker: e.cfg.WorkerID, out: outcome{kind: outcomeShutdown}})
+	ok, err := e.completeRun(cctx, completion{unstarted: &before, jobID: jobID, expectedWorker: e.cfg.WorkerID, out: outcome{kind: outcomeShutdown}})
 	if err != nil {
 		slog.Warn("tasks: ending a run claimed while claiming paused failed", "job_id", jobID, "task", key, "error", err)
 		return

@@ -103,6 +103,7 @@ func deleteExpiredOnceSchedules(ctx context.Context, pool *pgxpool.Pool, days in
 		DELETE FROM task_schedules s
 		 WHERE s.kind = 'once'
 		   AND NOT s.enabled
+		   AND s.disabled_run_requested_at IS NULL
 		   AND s.builtin_key IS NULL
 		   AND COALESCE(s.last_run_at, s.updated_at) < now() - make_interval(days => $1)
 		   AND NOT EXISTS (SELECT 1 FROM background_jobs j WHERE j.schedule_id = s.id)`, days)

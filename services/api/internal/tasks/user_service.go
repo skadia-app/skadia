@@ -21,8 +21,8 @@ import (
 // counts as not found.
 
 // UserScheduleLimit is the number of schedules one user may have. Disabled
-// once schedules, the schedules of direct starts (StartUserRun) and event
-// schedules do not count.
+// once schedules count while pending or running. Direct starts (StartUserRun)
+// and event schedules do not count.
 const UserScheduleLimit = 10
 
 // UserTaskInfo is one entry of the user's GET /tasks.
@@ -130,7 +130,8 @@ func (e *Engine) ListUserSchedules(ctx context.Context, userID string) ([]Schedu
 	}
 	return e.querySchedules(ctx, scheduleViewSelect+`
 		WHERE s.scope = 'user' AND s.user_id = $1::uuid AND NOT s.interactive
-		  AND NOT (s.kind = 'once' AND NOT s.enabled AND s.last_run_at IS NOT NULL)
+		  AND NOT (s.kind = 'once' AND NOT s.enabled AND s.last_run_at IS NOT NULL
+		           AND `+runningJobCol+` IS NULL)
 		ORDER BY s.created_at, s.id`, userID)
 }
 
@@ -148,8 +149,8 @@ func (e *Engine) GetUserSchedule(ctx context.Context, userID, id string) (Schedu
 	return out, err
 }
 
-// countsTowardLimit reports whether a schedule counts toward
-// UserScheduleLimit.
+// countsTowardLimit reports whether a timing requires a slot by itself.
+// A direct click on a disabled one-off reserves its slot separately.
 func countsTowardLimit(kind string, enabled, interactive bool) bool {
 	return !interactive && kind != KindEvent && (kind != KindOnce || enabled)
 }
@@ -159,9 +160,10 @@ func countsTowardLimit(kind string, enabled, interactive bool) bool {
 func checkUserLimit(ctx context.Context, tx pgx.Tx, userID, excludeID string) error {
 	var n int
 	if err := tx.QueryRow(ctx, `
-		SELECT count(*) FROM task_schedules
+		SELECT count(*) FROM task_schedules s
 		 WHERE scope = 'user' AND user_id = $1::uuid AND NOT interactive AND kind <> 'event'
-		   AND NOT (kind = 'once' AND NOT enabled)
+		   AND NOT (kind = 'once' AND NOT enabled AND disabled_run_requested_at IS NULL
+		            AND `+runningJobCol+` IS NULL)
 		   AND id::text <> $2`, userID, excludeID).Scan(&n); err != nil {
 		return err
 	}
@@ -198,40 +200,42 @@ func checkUserTiming(ctx context.Context, tx pgx.Tx, def *Definition, userID, se
 		if t.RunAt == nil || !t.RunAt.After(now) {
 			return invalid(ErrCodeOncePast, "run_at lies in the past")
 		}
-		gap := def.MinInterval / 4
-		if gap <= 0 {
-			return nil
-		}
-		tooClose := func(conflict string) error {
-			return &Error{Class: ClassUnprocessable, Code: ErrCodeOnceTooClose,
-				Message: fmt.Sprintf("a single run must keep %s from the last and from other planned runs", gap),
-				Details: map[string]any{"min_gap_s": int64(gap.Seconds()), "conflict": conflict}}
-		}
-		var last *time.Time
-		if err := tx.QueryRow(ctx, `SELECT max(started_at) FROM background_jobs WHERE task_key = $1 AND user_id = $2`,
-			def.Key, userID).Scan(&last); err != nil {
-			return err
-		}
-		if last != nil && t.RunAt.Sub(*last) < gap {
-			return tooClose("last_run")
-		}
-		var pending bool
-		if err := tx.QueryRow(ctx, `
-			SELECT EXISTS (SELECT 1 FROM task_schedules
-			                WHERE scope = 'user' AND user_id = $1::uuid AND task_key = $2 AND kind = 'once'
-			                  AND enabled AND NOT interactive AND id::text <> $3
-			                  AND run_at > $4::timestamptz - make_interval(secs => $5)
-			                  AND run_at < $4::timestamptz + make_interval(secs => $5))`,
-			userID, def.Key, selfID, *t.RunAt, gap.Seconds()).Scan(&pending); err != nil {
-			return err
-		}
-		if pending {
-			return tooClose("pending_once")
-		}
+		return checkOnceGap(ctx, tx, def, userID, selfID, *t.RunAt)
 	case KindManual:
 		// Started only by requests; RunNow and RuleRunNow bound them.
 	}
 	return nil
+}
+
+// checkOnceGap reads the last start and pending requests in one snapshot.
+// A claim moves a request between the two tables in one transaction.
+func checkOnceGap(ctx context.Context, tx pgx.Tx, def *Definition, userID, selfID string, at time.Time) error {
+	gap := def.MinInterval / 4
+	if gap <= 0 {
+		return nil
+	}
+	var last *time.Time
+	var pending bool
+	if err := tx.QueryRow(ctx, `
+		SELECT (SELECT max(started_at) FROM background_jobs WHERE task_key = $2 AND user_id = $1::text),
+		       EXISTS (SELECT 1 FROM task_schedules
+		                WHERE scope = 'user' AND user_id = $1::text::uuid AND task_key = $2 AND kind = 'once'
+		                  AND NOT interactive AND id::text <> $3
+		                  AND ((enabled AND run_at > $4 AND run_at < $5)
+		                       OR ((disabled_run_requested_at IS NOT NULL OR (enabled AND next_trigger = 'manual'))
+		                           AND now() > $4 AND now() < $5)))`,
+		userID, def.Key, selfID, at.Add(-gap), at.Add(gap)).Scan(&last, &pending); err != nil {
+		return err
+	}
+	conflict := "pending_once"
+	if last != nil && at.Sub(*last) < gap {
+		conflict = "last_run"
+	} else if !pending {
+		return nil
+	}
+	return &Error{Class: ClassUnprocessable, Code: ErrCodeOnceTooClose,
+		Message: fmt.Sprintf("a single run must keep %s from the last and from other planned runs", gap),
+		Details: map[string]any{"min_gap_s": int64(gap.Seconds()), "conflict": conflict}}
 }
 
 // checkEventTiming applies the rules of event schedules on create: the task
@@ -406,18 +410,11 @@ func (e *Engine) PatchUserSchedule(ctx context.Context, userID, id string, in Pa
 			return Schedule{}, err
 		}
 	}
-	st, err := planPatch(s, timing, enabled, timingChanged, running != nil, now)
+	st, err := planPatch(s, timing, in.Enabled, timingChanged, running != nil, now)
 	if err != nil {
 		return Schedule{}, err
 	}
-	if err := writePatch(ctx, tx, s.ID, label, params, timing, st); err != nil {
-		return Schedule{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return Schedule{}, err
-	}
-	e.Poke()
-	return e.GetSchedule(ctx, id)
+	return e.writePatch(ctx, tx, s.ID, label, params, timing, st)
 }
 
 // DeleteUserSchedule deletes a schedule of the user (DELETE

@@ -40,6 +40,10 @@ func TestEngine_ReaperEndsRowsOfGoneUnstampedWriters(t *testing.T) {
 }
 
 func (env *engineTestEnv) checkedEngine(mode dbaccount.Mode) *Engine {
+	return env.checkedWorker(mode, "worker")
+}
+
+func (env *engineTestEnv) checkedWorker(mode dbaccount.Mode, name string) *Engine {
 	t := env.t
 	pool, accounts := strict.OpenProbe(t, mode, nil)
 	cfg := pool.Config()
@@ -48,13 +52,13 @@ func (env *engineTestEnv) checkedEngine(mode dbaccount.Mode) *Engine {
 		t.Fatal(err)
 	}
 	cfg.ConnConfig.User, cfg.ConnConfig.Password = login.User, login.Password
-	cfg.ConnConfig.RuntimeParams["skadia.worker_id"] = env.key("worker")
+	cfg.ConnConfig.RuntimeParams["skadia.worker_id"] = env.key(name)
 	pool, err = pgxpool.NewWithConfig(t.Context(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	e, err := New(pool, Config{WorkerID: env.key("worker"), DatabaseURL: env.dsn, Accounts: accounts, Catalog: env.cat, Settings: env.set, RunsTasks: true, manualHeartbeat: true, Timing: EngineTiming{ReapSettle: -1}}, Hooks{UserPermitted: OwnerActive})
+	e, err := New(pool, Config{WorkerID: env.key(name), DatabaseURL: env.dsn, Accounts: accounts, Catalog: env.cat, Settings: env.set, RunsTasks: true, manualHeartbeat: true, Timing: EngineTiming{ReapSettle: -1}}, Hooks{UserPermitted: OwnerActive})
 	if err != nil {
 		t.Fatal(err)
 	}

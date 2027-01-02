@@ -27,7 +27,12 @@ const USER_SCHEDULES_KEY = ['admin-user-task-schedules'] as const
  */
 export function isListedUserSchedule(schedule: UserTaskSchedule): boolean {
   if (schedule.interactive) return false
-  return !(schedule.timing.kind === 'once' && !schedule.enabled && schedule.last_run_at !== null)
+  return !(
+    schedule.timing.kind === 'once' &&
+    !schedule.enabled &&
+    schedule.last_run_at !== null &&
+    !schedule.running_job_id
+  )
 }
 
 interface UserScheduleRowProps {
@@ -57,7 +62,7 @@ function UserScheduleRow({ schedule, task, lastRun, fallbackZone, onDisable }: U
       <td className={tdClass}>{describeTiming(schedule.timing, fallbackZone)}</td>
       <ScheduleRunCells schedule={schedule} lastRun={lastRun} />
       <td className={tdClass}>
-        {schedule.enabled && (
+        {(schedule.enabled || schedule.run_now_pending) && (
           <button
             type="button"
             className={buttonClass}
@@ -115,7 +120,9 @@ export function UserTasksPanel({ tasksByKey, fallbackZone, ...cancel }: UserTask
     try {
       await updateTaskSchedule(schedule.id, { enabled: false })
       queryClient.setQueryData<UserTaskSchedule[]>(USER_SCHEDULES_KEY, prev =>
-        prev?.map(s => (s.id === schedule.id ? { ...s, enabled: false } : s)),
+        prev?.map(s =>
+          s.id === schedule.id ? { ...s, enabled: false, run_now_pending: false, rerun_requested: false } : s,
+        ),
       )
       addToast({ type: 'success', title: t('tasks.userTasks.disabled', { owner }) })
       setConfirming(null)

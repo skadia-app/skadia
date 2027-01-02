@@ -80,7 +80,7 @@ func TestTasksAdminDB_ScheduleLifecycle(t *testing.T) {
 	}
 
 	rec = doTasksAdmin(t, h, http.MethodPost, "/api/v1/admin/task-schedules/"+s.ID+"/run-now", "")
-	if rec.Code != http.StatusConflict || tasksErrorCode(t, rec) != tasks.ErrCodeDisabled {
+	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"status":"requested"`) {
 		t.Fatalf("run-now disabled: %d %s", rec.Code, rec.Body.String())
 	}
 

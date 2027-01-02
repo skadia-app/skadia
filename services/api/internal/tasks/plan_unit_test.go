@@ -714,3 +714,18 @@ func TestNormalizeEventPayload(t *testing.T) {
 		}
 	}
 }
+
+func TestDisabledRunNowCompletion(t *testing.T) {
+	s := intervalSchedule(600)
+	s.Enabled = false
+	def := &Definition{Retry: []time.Duration{time.Minute}}
+	for _, out := range []outcome{
+		{kind: outcomeSuccess}, {kind: outcomeFailed, text: "failed"}, {kind: outcomeSkipped, skip: &SkippedError{RetryAfter: time.Minute}},
+		{kind: outcomeFailed, code: CodeCancelled}, {kind: outcomeShutdown},
+	} {
+		u := planCompletion(s, def, out, runInfo{triggeredBy: TriggerManual}, time.Now())
+		if u.enabled || u.next != nil || u.nextTrigger != nil || u.retryAttempt != 0 || u.ignoreWindowOnce || u.rerunRequested {
+			t.Errorf("outcome %+v left a pending run: %+v", out, u)
+		}
+	}
+}

@@ -251,12 +251,24 @@ describe('WorkshopTasksPage', () => {
     )
   })
 
-  it('does not offer run-now for a disabled schedule', async () => {
-    api.fetchUserTaskSchedules.mockResolvedValue([schedule({ enabled: false })])
+  it('runs a disabled schedule without enabling it', async () => {
+    api.fetchUserTaskSchedules.mockResolvedValue([schedule({ enabled: false, run_now_allowed: true })])
+    api.runUserTaskScheduleNow.mockResolvedValue({ status: 'requested' })
     renderPage()
 
-    expect(await screen.findByRole('button', { name: 'Jetzt ausführen: Aktivitäten neu verarbeiten' })).toBeDisabled()
+    await userEvent.click(await screen.findByRole('button', { name: 'Jetzt ausführen: Aktivitäten neu verarbeiten' }))
+    expect(api.runUserTaskScheduleNow).toHaveBeenCalledWith('sched-1')
+    expect(api.updateUserTaskSchedule).not.toHaveBeenCalled()
     expect(screen.getByText('Deaktiviert')).toBeInTheDocument()
+  })
+
+  it('shows a waiting manual request after reload and blocks duplicate clicks', async () => {
+    api.fetchUserTaskSchedules.mockResolvedValue([
+      schedule({ enabled: false, run_now_allowed: true, run_now_pending: true }),
+    ])
+    renderPage()
+    expect(await screen.findByText('Lauf angefordert')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Jetzt ausführen/ })).toBeDisabled()
   })
 
   it('offers no run-now for an event schedule', async () => {

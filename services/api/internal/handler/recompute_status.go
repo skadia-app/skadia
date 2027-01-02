@@ -184,7 +184,7 @@ func newRecomputeWaiting(scheduleID string, dueAt *time.Time, nextTrigger *strin
 
 // recomputeScheduleWaiting reports whether the caller's bulk recompute
 // schedule scheduleID waits for a run that no run row shows yet (found is
-// false for a schedule that is not the caller's). It waits when it is
+// false for a schedule that is not the caller's). It waits for a manual request while disabled, or when it is
 // enabled and either has no run yet (neverRan) or is due again by itself: a
 // direct start that is due (only a once run that has not ended for good
 // keeps it enabled), or a schedule whose run the scheduler starts again
@@ -197,9 +197,11 @@ func (h *Handler) recomputeScheduleWaiting(ctx context.Context, userID, schedule
 		nextTrigger *string
 	)
 	err := h.DB.Pool.QueryRow(ctx, `
-		SELECT enabled AND NOT retired
-		       AND ($4 OR (next_run_at IS NOT NULL AND (interactive OR COALESCE(next_trigger = ANY($5::text[]), false)))),
-		       next_run_at, next_trigger
+		SELECT NOT retired AND CASE WHEN enabled THEN
+		        $4 OR (next_run_at IS NOT NULL AND (interactive OR COALESCE(next_trigger = ANY($5::text[]), false)))
+		       ELSE disabled_run_requested_at IS NOT NULL END,
+		       CASE WHEN enabled THEN next_run_at ELSE disabled_run_requested_at END,
+		       CASE WHEN enabled THEN next_trigger ELSE 'manual' END
 		  FROM task_schedules
 		 WHERE id = $1::uuid AND scope = 'user' AND user_id = $2::uuid AND task_key = $3`,
 		scheduleID, userID, RecomputeTaskKey, neverRan, recomputeRequeueTriggers).Scan(&waits, &dueAt, &nextTrigger)

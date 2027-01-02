@@ -199,6 +199,7 @@ func TestIsDenied(t *testing.T) {
 		{"gear", "name", false},
 		{"gear", "password_hash", false}, // same column name, different (unlisted) table
 		{"task_schedules", "last_rule_triggered_at", true},
+		{"task_schedules", "disabled_run_requested_at", true},
 		{"task_schedules", "label", false},
 		{"activity_lift_candidates", "meters_due_at", true},
 		{"activity_lift_candidates", "rejected_by_user", false},

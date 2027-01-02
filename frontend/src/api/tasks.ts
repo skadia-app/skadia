@@ -91,6 +91,9 @@ export interface TaskSchedule<P extends object = ScheduleParams> {
   params: P | null
   timing: ScheduleTiming
   enabled: boolean
+  /** Schedule policy and persisted manual request state. Absent on older servers. */
+  run_now_allowed?: boolean
+  run_now_pending?: boolean
   next_run_at: string | null
   last_run_at: string | null
   /** `completed`, `failed`, `skipped`, … of the last finished run. */

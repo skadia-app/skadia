@@ -1,6 +1,5 @@
-import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { TaskRun, TaskSchedule } from '@/api/tasks'
+import type { RunNowResponse, TaskRun, TaskSchedule } from '@/api/tasks'
 import { RunMessageLine, RunStatusBadge } from '@/components/tasks/RunDisplay'
 import {
   formatRunTime,
@@ -10,6 +9,7 @@ import {
   getSkipReasonText,
   scheduleDisplayStatus,
 } from '@/lib/taskLabels'
+import { pendingRunNowStatus } from '@/lib/taskSchedule'
 import { FailureNote, tdClass } from './TaskDisplay'
 
 function scheduleOutcome(schedule: TaskSchedule<object>, lastRun: TaskRun | undefined) {
@@ -33,11 +33,11 @@ function scheduleOutcome(schedule: TaskSchedule<object>, lastRun: TaskRun | unde
 export function ScheduleRunCells({
   schedule,
   lastRun,
-  children,
+  runNowState = pendingRunNowStatus(undefined, schedule),
 }: {
   schedule: TaskSchedule<object>
   lastRun: TaskRun | undefined
-  children?: ReactNode
+  runNowState?: RunNowResponse['status']
 }) {
   const { t } = useTranslation()
   const running = Boolean(schedule.running_job_id)
@@ -68,8 +68,21 @@ export function ScheduleRunCells({
         {failure && <FailureNote failure={failure} />}
         {skipNote && <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">{skipNote}</div>}
         {note && <RunMessageLine message={note} tone="note" />}
-        {children}
+        {(runNowState || schedule.rerun_requested) && <PendingRun state={runNowState} />}
       </td>
     </>
+  )
+}
+
+function PendingRun({ state: runNowState }: { state: RunNowResponse['status'] | undefined }) {
+  const { t } = useTranslation()
+  return (
+    <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400" aria-live="polite">
+      {runNowState === 'requested'
+        ? t('tasks.runNow.requested')
+        : runNowState === 'queued_after_current'
+          ? t('tasks.runNow.queued')
+          : t('tasks.scheduled.rerunPending')}
+    </div>
   )
 }

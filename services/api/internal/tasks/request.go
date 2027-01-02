@@ -28,6 +28,9 @@ const (
 	// the owner requested (next_trigger 'manual', requested_by the owner).
 	// A disabled or retired target is refused like a Manual request.
 	Rule
+	// directRunNow is reserved for RunNow. A forwarded Manual request
+	// cannot override the target schedule's switch.
+	directRunNow
 )
 
 // Request statuses.
@@ -98,15 +101,12 @@ func (e *Engine) request(ctx context.Context, where, arg string, mode RequestMod
 	if err != nil {
 		return RequestResult{}, err
 	}
-	if !s.Enabled || s.Retired {
+	if err := s.checkRequest(mode); err != nil {
 		if mode == Automatic {
 			slog.Info("tasks: requested run of a disabled schedule ignored", "task", s.TaskKey, "schedule_id", s.ID)
 			return RequestResult{}, nil
 		}
-		if s.Retired {
-			return RequestResult{}, conflict(ErrCodeRetired, "schedule is retired")
-		}
-		return RequestResult{}, conflict(ErrCodeDisabled, "schedule is disabled")
+		return RequestResult{}, err
 	}
 	if check != nil {
 		if err := check(ctx, tx, s, now); err != nil {
@@ -119,9 +119,38 @@ func (e *Engine) request(ctx context.Context, where, arg string, mode RequestMod
 			return RequestResult{}, err
 		}
 	}
-	var res RequestResult
-	if running != nil {
+	res, err := writeRunRequest(ctx, tx, s, running != nil, mode, requestedBy)
+	if err != nil {
+		return RequestResult{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return RequestResult{}, err
+	}
+	if res.Status == StatusRequested {
+		e.Poke()
+	}
+	return res, nil
+}
+
+// writeRunRequest persists an accepted request while the schedule is locked.
+func writeRunRequest(ctx context.Context, tx pgx.Tx, s scheduleRow, running bool, mode RequestMode, requestedBy *string) (RequestResult, error) {
+	if mode == directRunNow {
+		mode = Manual
+	}
+	var err error
+	res := RequestResult{Status: StatusRequested}
+	if running {
 		res.Status = StatusQueuedAfterCurrent
+	}
+	if !s.Enabled {
+		// One durable request, also when a job is still running. Neither
+		// completion nor a legacy worker needs to promote it to a due time.
+		_, err = tx.Exec(ctx, `UPDATE task_schedules
+			SET disabled_run_requested_at = COALESCE(disabled_run_requested_at, now()),
+			    next_run_at = NULL, next_trigger = NULL, rerun_requested = false,
+			    ignore_window_once = false, requested_by = $2::uuid, updated_at = now()
+			WHERE id = $1::uuid`, s.ID, requestedBy)
+	} else if running {
 		if mode == Manual {
 			_, err = tx.Exec(ctx, `UPDATE task_schedules SET rerun_requested = true, ignore_window_once = true,
 				requested_by = $2::uuid, updated_at = now() WHERE id = $1::uuid`, s.ID, requestedBy)
@@ -131,7 +160,6 @@ func (e *Engine) request(ctx context.Context, where, arg string, mode RequestMod
 			_, err = tx.Exec(ctx, `UPDATE task_schedules SET rerun_requested = true, updated_at = now() WHERE id = $1::uuid`, s.ID)
 		}
 	} else {
-		res.Status = StatusRequested
 		switch mode {
 		case Manual:
 			_, err = tx.Exec(ctx, `UPDATE task_schedules SET next_run_at = now(), next_trigger = 'manual',
@@ -147,38 +175,39 @@ func (e *Engine) request(ctx context.Context, where, arg string, mode RequestMod
 				 WHERE id = $1::uuid`, s.ID)
 		}
 	}
-	if err != nil {
-		return RequestResult{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return RequestResult{}, err
-	}
-	if res.Status == StatusRequested {
-		e.Poke()
-	}
-	return res, nil
+	return res, err
 }
 
-// RunNow is the run-now of an admin or a schedule's owner (POST
-// …/run-now): it refuses retired schedules, event schedules (they run when
-// their event arrives; without one a run would have nothing to follow),
-// disabled schedules and tasks the server configuration switched off
-// (Definition.Enabled), calls the task's RunNow hook, then requests a manual
-// run with requested_by. User-scope schedules are refused within
-// MinInterval/4 of their last start (429), measured on the database clock.
+// checkRequest is the schedule policy shared by the API view, the locked
+// request and the worker. Only a direct click may override the switch.
+func (s scheduleRow) checkRequest(mode RequestMode) error {
+	switch {
+	case s.Retired:
+		return conflict(ErrCodeRetired, "schedule is retired")
+	case mode != directRunNow:
+		if !s.Enabled {
+			return conflict(ErrCodeDisabled, "schedule is disabled")
+		}
+	case s.Timing.Kind == KindEvent:
+		return conflict(ErrCodeRunNowNotOffered, "an event schedule runs when its event arrives")
+	case s.Interactive:
+		return notFound(ErrCodeNotFound)
+	case !s.Enabled && ((s.LastError != nil && *s.LastError == CodeOwnerNotAllow) ||
+		(s.Timing.Kind == KindOnce && s.LastRunAt != nil)):
+		return conflict(ErrCodeDisabled, "schedule is disabled")
+	}
+	return nil
+}
+
+// RunNow requests one run independently of the schedule switch. Task
+// availability, the RunNow hook and the user start gap still apply.
 func (e *Engine) RunNow(ctx context.Context, scheduleID, requestedBy string) (RequestResult, error) {
 	s, _, err := e.loadSchedule(ctx, scheduleID)
 	if err != nil {
 		return RequestResult{}, err
 	}
-	if s.Retired {
-		return RequestResult{}, conflict(ErrCodeRetired, "schedule is retired")
-	}
-	if s.Timing.Kind == KindEvent {
-		return RequestResult{}, conflict(ErrCodeRunNowNotOffered, "an event schedule runs when its event arrives")
-	}
-	if !s.Enabled {
-		return RequestResult{}, conflict(ErrCodeDisabled, "schedule is disabled")
+	if err := s.checkRequest(directRunNow); err != nil {
+		return RequestResult{}, err
 	}
 	def, ok := e.cat.Lookup(s.TaskKey)
 	if !ok || def.Locality != Cluster {
@@ -213,8 +242,33 @@ func (e *Engine) RunNow(ctx context.Context, scheduleID, requestedBy string) (Re
 	if requestedBy != "" {
 		by = &requestedBy
 	}
-	return e.request(ctx, `s.id = $1::uuid`, scheduleID, Manual, by, "",
-		func(_ context.Context, _ pgx.Tx, s scheduleRow, now time.Time) error { return tooSoon(s, now) })
+	var owner string
+	if s.UserID != nil {
+		owner = *s.UserID
+	}
+	return e.request(ctx, `s.id = $1::uuid`, scheduleID, directRunNow, by, owner,
+		func(ctx context.Context, tx pgx.Tx, s scheduleRow, now time.Time) error {
+			if err := tooSoon(s, now); err != nil {
+				return err
+			}
+			return checkDisabledOnce(ctx, tx, def, owner, s, now)
+		})
+}
+
+// A disabled one-off otherwise occupies no schedule slot. Reserve
+// it and apply the same spacing as when planning a date.
+func checkDisabledOnce(ctx context.Context, tx pgx.Tx, def *Definition, owner string, s scheduleRow, now time.Time) error {
+	if s.Scope != ScopeUser || s.Enabled || s.Timing.Kind != KindOnce || s.DisabledRunRequestedAt != nil {
+		return nil
+	}
+	if err := checkUserLimit(ctx, tx, owner, s.ID); err != nil {
+		return err
+	}
+	err := checkOnceGap(ctx, tx, def, owner, s.ID, now)
+	if gap, ok := AsError(err); ok && gap.Code == ErrCodeOnceTooClose {
+		gap.Class, gap.Code = ClassTooManyRequests, ErrCodeTooSoon
+	}
+	return err
 }
 
 // ruleMarkerInterval is the least time between two run requests a rule

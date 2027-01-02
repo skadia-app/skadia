@@ -573,6 +573,11 @@ export function scheduleStartInstant(
   return zonedLocalToInstant(zonedDate(now, zone), timing.time, zone)
 }
 
+/** Older servers only accept run-now on enabled schedules. */
+export function canRunNow(schedule: TaskSchedule<object>, task: { enabled: boolean } | undefined): boolean {
+  return Boolean(task?.enabled && (schedule.run_now_allowed ?? schedule.enabled) && !schedule.run_now_pending)
+}
+
 /** What a run-now request answered, with the schedule state it answered for. */
 export interface RunNowSnapshot {
   status: RunNowResponse['status']
@@ -581,14 +586,17 @@ export interface RunNowSnapshot {
 }
 
 /**
- * The hint of a run-now request while it is still pending: it lapses as soon
- * as a run starts or ends, i.e. once `running_job_id` or `last_run_at`
- * differs from the state the request was made in.
+ * Use the server's pending state across reloads. On older servers a local
+ * hint expires when the running job or the last start changes.
  */
 export function pendingRunNowStatus(
   snapshot: RunNowSnapshot | undefined,
-  schedule: Pick<TaskSchedule, 'running_job_id' | 'last_run_at'>,
+  schedule: Pick<TaskSchedule, 'running_job_id' | 'last_run_at' | 'run_now_pending'>,
 ): RunNowResponse['status'] | undefined {
+  if (schedule.run_now_pending !== undefined) {
+    if (!schedule.run_now_pending) return undefined
+    return schedule.running_job_id ? 'queued_after_current' : 'requested'
+  }
   if (!snapshot) return undefined
   if (snapshot.runningJobId !== schedule.running_job_id || snapshot.lastRunAt !== schedule.last_run_at) {
     return undefined
